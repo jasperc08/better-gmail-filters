@@ -1,1 +1,1 @@
-# MailSieve
+# BetterFiltersForGmail
