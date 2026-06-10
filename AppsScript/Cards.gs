@@ -4,7 +4,7 @@ function buildDashboardCard_(e) {
   var card = CardService.newCardBuilder()
     .setHeader(CardService.newCardHeader()
       .setTitle('Better Filters')
-      .setSubtitle(groups.length + ' labels - ' + filters.length + ' addresses'));
+      .setSubtitle(groups.length + ' labels - ' + filters.length + ' matches'));
 
   card.addSection(buildDashboardActionsSection_());
 
@@ -90,6 +90,12 @@ function buildCreateFilterCard_(params) {
     .setFieldName('applyExisting')
     .addItem('Apply to existing matching messages', 'true', false));
 
+  section.addWidget(CardService.newSelectionInput()
+    .setType(CardService.SelectionInputType.CHECK_BOX)
+    .setTitle('Spam')
+    .setFieldName('neverSpam')
+    .addItem('Never send matching mail to Spam', 'true', false));
+
   section.addWidget(CardService.newTextButton()
     .setText('Create filter')
     .setTextButtonStyle(CardService.TextButtonStyle.FILLED)
@@ -124,6 +130,21 @@ function buildAuthorizationCard_(err) {
   }
 
   card.addSection(section);
+  return card.build();
+}
+
+function buildErrorCard_(title, message) {
+  var card = CardService.newCardBuilder()
+    .setHeader(CardService.newCardHeader()
+      .setTitle(title || 'Something went wrong')
+      .setSubtitle('Reload or try again in a moment'));
+
+  card.addSection(CardService.newCardSection()
+    .addWidget(CardService.newTextParagraph().setText(escapeHtml_(message || 'An unexpected error occurred.')))
+    .addWidget(CardService.newTextButton()
+      .setText('Reload')
+      .setOnClickAction(CardService.newAction().setFunctionName('refreshDashboard'))));
+
   return card.build();
 }
 
@@ -167,7 +188,13 @@ function buildToolsCard_() {
       .setButton(CardService.newTextButton()
         .setText('Review')
         .setTextButtonStyle(CardService.TextButtonStyle.FILLED)
-        .setOnClickAction(CardService.newAction().setFunctionName('showMergeAllConfirmCard')))));
+        .setOnClickAction(CardService.newAction().setFunctionName('showMergeAllConfirmCard'))))
+    .addWidget(CardService.newDecoratedText()
+      .setText('Undo last merge')
+      .setBottomLabel('Best-effort recovery while the temporary merge snapshot is available.')
+      .setButton(CardService.newTextButton()
+        .setText('Undo')
+        .setOnClickAction(CardService.newAction().setFunctionName('undoLastMerge')))));
 
   return card.build();
 }
@@ -179,10 +206,10 @@ function buildMergeAllConfirmCard_() {
       .setSubtitle('Review before changing Gmail filters'));
   var section = CardService.newCardSection()
     .addWidget(CardService.newTextParagraph().setText(
-      'This creates Drive exports before and after the merge, verifies the merged filters cover the same simple address rules, then removes only the covered originals.'
+      'This verifies merged filters cover the same simple address rules, then removes only the covered originals. The add-on attempts to keep a temporary undo snapshot without creating Drive files.'
     ))
     .addWidget(CardService.newTextParagraph().setText(
-      'Filters with extra conditions or actions are skipped.'
+      'Filters with extra conditions or actions are skipped. Filters with different Spam behavior remain separate.'
     ))
     .addWidget(CardService.newTextButton()
       .setText('Merge all')
@@ -222,7 +249,7 @@ function buildDashboardGroupSection_(group) {
   section.addWidget(CardService.newTextParagraph().setText(buildLabelChipHtml_(group)));
   section.addWidget(CardService.newDecoratedText()
     .setText(buildGroupSummary_(group))
-    .setBottomLabel(group.archives ? 'Skips Inbox' : 'Keeps in Inbox')
+    .setBottomLabel((group.archives ? 'Skips Inbox' : 'Keeps in Inbox') + (group.neverSpam ? ' - Never Spam' : ''))
     .setWrapText(true)
     .setButton(CardService.newTextButton()
       .setText('View label')
@@ -230,13 +257,14 @@ function buildDashboardGroupSection_(group) {
         .setFunctionName('expandDashboardGroup')
         .setParameters({ expandedGroup: group.key }))));
 
-  addDashboardAddressList_(section, 'Senders', group.from, false, group.key, false);
-  addDashboardAddressList_(section, 'Recipients', group.to, false, group.key, false);
+  addDashboardAddressList_(section, 'Senders', group.from, false, group.key, false, false);
+  addDashboardAddressList_(section, 'Recipients', group.to, false, group.key, false, false);
 
   return section;
 }
 
 function buildExpandedGroupCard_(group) {
+  group = withDashboardMergeEligibility_(group);
   var card = CardService.newCardBuilder()
     .setHeader(CardService.newCardHeader()
       .setTitle(group.label)
@@ -244,14 +272,14 @@ function buildExpandedGroupCard_(group) {
   var section = CardService.newCardSection();
 
   section.addWidget(CardService.newTextParagraph().setText(buildLabelChipHtml_(group)));
-  addDashboardAddressList_(section, 'Senders', group.from, true, group.key, true);
-  addDashboardAddressList_(section, 'Recipients', group.to, true, group.key, true);
+  addDashboardAddressList_(section, 'Senders', group.from, true, group.key, true, group.canMergeFrom);
+  addDashboardAddressList_(section, 'Recipients', group.to, true, group.key, true, group.canMergeTo);
 
   card.addSection(section);
   return card.build();
 }
 
-function addDashboardAddressList_(section, title, addresses, expanded, groupKey, showMergeAction) {
+function addDashboardAddressList_(section, title, addresses, expanded, groupKey, showMergeAction, canMerge) {
   if (!addresses.length) {
     return;
   }
@@ -267,14 +295,21 @@ function addDashboardAddressList_(section, title, addresses, expanded, groupKey,
     return;
   }
 
-  if (showMergeAction && addresses.length > 1) {
-    var direction = title === 'Recipients' ? 'to' : 'from';
+  var direction = title === 'Recipients' ? 'to' : 'from';
+  if (showMergeAction && canMerge && addresses.length > 1) {
     section.addWidget(CardService.newTextButton()
       .setText(direction === 'to' ? 'Merge recipients' : 'Merge senders')
       .setOnClickAction(CardService.newAction()
         .setFunctionName('createMergedDashboardFilter')
         .setParameters({ groupKey: groupKey, direction: direction })));
   }
+}
+
+function withDashboardMergeEligibility_(group) {
+  var eligibility = getDashboardMergeEligibility_(group);
+  group.canMergeFrom = eligibility.from;
+  group.canMergeTo = eligibility.to;
+  return group;
 }
 
 function addSenderPrimarySection_(card, addresses) {
@@ -315,28 +350,6 @@ function addRecipientSection_(card, title, addresses) {
   card.addSection(section);
 }
 
-function addAddressSection_(card, title, addresses, direction) {
-  if (!addresses.length) {
-    return;
-  }
-
-  var section = CardService.newCardSection().setHeader(title);
-  addresses.forEach(function(address) {
-    section.addWidget(CardService.newDecoratedText()
-      .setText(address)
-      .setButton(CardService.newTextButton()
-        .setText('Filter')
-        .setOnClickAction(CardService.newAction()
-          .setFunctionName('showCreateFilterCard')
-          .setParameters({ address: address, direction: direction }))));
-  });
-  card.addSection(section);
-}
-
-function buildFilterSubtitle_(filter) {
-  var labelText = filter.labels.length ? filter.labels.join(', ') : 'No labels';
-  return labelText + (filter.archives ? ' - archives from Inbox' : ' - keeps in Inbox');
-}
 
 function buildLabelChipHtml_(group) {
   var color = group.labelColor || {};
@@ -348,7 +361,7 @@ function buildLabelChipHtml_(group) {
 
 function buildGroupSummary_(group) {
   var total = group.from.length + group.to.length;
-  return total + (total === 1 ? ' address' : ' addresses');
+  return total + (total === 1 ? ' match' : ' matches');
 }
 
 function escapeHtml_(value) {

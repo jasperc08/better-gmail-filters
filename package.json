@@ -1,0 +1,9 @@
+{
+  "name": "better-filters-for-gmail",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "scripts": {
+    "test": "npm --prefix test test"
+  }
+}

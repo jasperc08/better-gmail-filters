@@ -33,14 +33,20 @@ function createFilterFromForm(e) {
     return buildErrorResponse_('That label could not be found. Reload filters and try again.');
   }
 
-  createAddressFilter_(payload.direction, payload.address, label.id);
-  var backfillCount = payload.applyExisting
-    ? backfillAddressFilter_(payload.direction, payload.address, label.id)
-    : 0;
+  createAddressFilter_(payload.direction, payload.address, label.id, payload.neverSpam);
+  var backfillCount = 0;
+  var backfillError = '';
+  if (payload.applyExisting) {
+    try {
+      backfillCount = backfillAddressFilter_(payload.direction, payload.address, label.id);
+    } catch (err) {
+      backfillError = err.message;
+    }
+  }
 
   return CardService.newActionResponseBuilder()
     .setNotification(CardService.newNotification().setText(
-      'Filter created for ' + payload.address + (backfillCount ? '; updated ' + backfillCount + ' existing messages.' : '.')
+      buildCreateFilterSuccessMessage_(payload.address, backfillCount, backfillError)
     ))
     .setNavigation(CardService.newNavigation().popToRoot().updateCard(buildDashboardCard_()))
     .build();
@@ -67,21 +73,25 @@ function showMergeAllConfirmCard() {
 function mergeAllDashboardFilters() {
   try {
     var result = mergeAllAddressFiltersSafely_();
-    var text = result.message;
-    if (result.afterFile) {
-      text += ' Exports saved before, after create, and after delete.';
-    } else if (result.afterCreateFile) {
-      text += ' Verification failed; before and after-create exports were saved. No old filters were deleted.';
-    } else {
-      text += ' Before export saved.';
-    }
 
     return CardService.newActionResponseBuilder()
-      .setNotification(CardService.newNotification().setText(text))
+      .setNotification(CardService.newNotification().setText(result.message))
       .setNavigation(CardService.newNavigation().popToRoot().updateCard(buildDashboardCard_()))
       .build();
   } catch (err) {
     return buildErrorResponse_('Merge failed: ' + err.message);
+  }
+}
+
+function undoLastMerge() {
+  try {
+    var result = undoLastMerge_();
+    return CardService.newActionResponseBuilder()
+      .setNotification(CardService.newNotification().setText(result.message))
+      .setNavigation(CardService.newNavigation().popToRoot().updateCard(buildDashboardCard_()))
+      .build();
+  } catch (err) {
+    return buildErrorResponse_('Undo failed: ' + err.message);
   }
 }
 
@@ -118,11 +128,7 @@ function importFiltersFromForm(e) {
 
 function expandDashboardGroup(e) {
   var params = getActionParams_(e);
-  var filters = listAddressFilters_();
-  var groups = groupAddressFilters_(filters);
-  var group = groups.filter(function(candidate) {
-    return candidate.key === params.expandedGroup;
-  })[0];
+  var group = findDashboardGroup_(params.expandedGroup);
 
   if (!group) {
     return buildErrorResponse_('That label group could not be found. Reload filters and try again.');
@@ -135,11 +141,7 @@ function expandDashboardGroup(e) {
 
 function createMergedDashboardFilter(e) {
   var params = getActionParams_(e);
-  var filters = listAddressFilters_();
-  var groups = groupAddressFilters_(filters);
-  var group = groups.filter(function(candidate) {
-    return candidate.key === params.groupKey;
-  })[0];
+  var group = findDashboardGroup_(params.groupKey);
   var direction = params.direction === 'to' ? 'to' : 'from';
 
   if (!group || !group.labelId) {
@@ -151,25 +153,41 @@ function createMergedDashboardFilter(e) {
     return buildErrorResponse_('At least two addresses are needed to create a merged filter.');
   }
 
-  var result = createMergedAddressFilter_(direction, addresses, group.labelId, group.archives);
-  var message = result.created
-    ? 'Created one merged ' + direction + ' filter for ' + group.label + '. Originals were left untouched.'
-    : 'A merged ' + direction + ' filter for ' + group.label + ' already exists.';
+  var result = mergeAddressFilterGroupSafely_(direction, group.labelId, group.archives, group.neverSpam, addresses);
 
   return CardService.newActionResponseBuilder()
-    .setNotification(CardService.newNotification().setText(message))
+    .setNotification(CardService.newNotification().setText(result.message))
     .setNavigation(CardService.newNavigation().updateCard(buildDashboardCard_()))
     .build();
+}
+
+function findDashboardGroup_(key) {
+  return groupAddressFilters_(listAddressFilters_()).filter(function(group) {
+    return group.key === key;
+  })[0];
 }
 
 function withAuthorization_(builderName, e) {
   try {
     ScriptApp.requireScopes(ScriptApp.AuthMode.FULL, REQUIRED_SCOPES_);
+  } catch (err) {
+    return buildAuthorizationCard_(err);
+  }
+
+  try {
     if (builderName === 'buildDashboardCard_') {
       return buildDashboardCard_(e);
     }
     return buildMessageCard_(e);
   } catch (err) {
-    return buildAuthorizationCard_(err);
+    return buildErrorCard_('Better Filters could not load', err.message);
   }
+}
+
+function buildCreateFilterSuccessMessage_(address, backfillCount, backfillError) {
+  var message = 'Filter created for ' + address;
+  if (backfillError) {
+    return message + ', but existing mail could not be updated: ' + backfillError;
+  }
+  return message + (backfillCount ? '; updated ' + backfillCount + ' existing messages.' : '.');
 }

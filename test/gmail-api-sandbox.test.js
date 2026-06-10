@@ -2,15 +2,41 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const { testCase, printSummary } = require('./test-harness');
 
 const appScriptRoot = path.join(__dirname, '..', 'AppsScript');
-const gmailApiSource = fs.readFileSync(path.join(appScriptRoot, 'GmailApi.js'), 'utf8');
+const appScriptFiles = ['Constants.gs', 'Helpers.gs', 'GmailApi.gs', 'Code.gs'];
 
-assert(!/Users\.Settings\.Filters\.delete/.test(gmailApiSource), 'GmailApi.js must not delete Gmail filters');
-assert(!/Filters\.delete/.test(gmailApiSource), 'No filter deletion API should be referenced');
+function readAppScriptFile(fileName) {
+  return fs.readFileSync(path.join(appScriptRoot, fileName), 'utf8');
+}
+
+function loadAppScriptFiles(targetContext) {
+  vm.createContext(targetContext);
+  appScriptFiles.forEach((fileName) => {
+    vm.runInContext(readAppScriptFile(fileName), targetContext, { filename: fileName });
+  });
+}
+
+const gmailApiSource = readAppScriptFile('GmailApi.gs');
+const codeSource = readAppScriptFile('Code.gs');
+
+testCase('source code does not reference the unsupported Gmail filter delete API', () => {
+  assert(!/Users\.Settings\.Filters\.delete/.test(gmailApiSource), 'GmailApi.gs must not delete Gmail filters');
+  assert(!/Filters\.delete/.test(gmailApiSource), 'No filter deletion API should be referenced');
+});
+
+testCase('authorization guard does not wrap card rendering in the auth catch', () => {
+  assert(
+    /ScriptApp\.requireScopes[\s\S]+?catch \(err\)[\s\S]+?return buildAuthorizationCard_\(err\);[\s\S]+?try \{[\s\S]+?return buildDashboardCard_/.test(codeSource),
+    'withAuthorization_ should catch authorization failures separately from card rendering failures'
+  );
+});
 
 const calls = [];
 const clean = (value) => JSON.parse(JSON.stringify(value));
+const callsNamed = (name) => calls.filter(([callName]) => callName === name);
+const hasCallNamed = (name) => calls.some(([callName]) => callName === name);
 let nextFilterId = 1;
 let filterStore = [
   {
@@ -27,6 +53,11 @@ let filterStore = [
     id: 'multi-from-filter',
     criteria: { from: 'or1@example.com OR or2@example.com' },
     action: { addLabelIds: ['Label_1'], removeLabelIds: ['INBOX'] }
+  },
+  {
+    id: 'specifier-filter',
+    criteria: { from: 'JPMorgan Chase OR @otp.workday.com OR @myworkday.com' },
+    action: { addLabelIds: ['Label_1'], removeLabelIds: ['INBOX', 'SPAM'] }
   },
   {
     id: 'merged-filter',
@@ -50,15 +81,43 @@ const context = {
       return { contents, contentType, name };
     }
   },
-  DriveApp: {
-    createFile(blob) {
-      calls.push(['drive.createFile', blob]);
+  Drive: {
+    Files: {
+      create(resource, blob, options) {
+        calls.push(['drive.files.create', resource, blob, options]);
+        return {
+          id: 'mock-export',
+          name: resource.name,
+          webViewLink: 'https://drive.google.com/file/mock-export'
+        };
+      }
+    }
+  },
+  LockService: {
+    getUserLock() {
       return {
-        getName: () => blob.name,
-        getUrl: () => 'https://drive.google.com/file/mock-export'
+        waitLock() {},
+        releaseLock() {}
       };
     }
   },
+  CacheService: {
+    getUserCache() {
+      return {
+        put(key, value) {
+          calls.push(['cache.put', key, value]);
+          context.__cache[key] = value;
+        },
+        get(key) {
+          return context.__cache[key] || null;
+        },
+        remove(key) {
+          delete context.__cache[key];
+        }
+      };
+    }
+  },
+  __cache: {},
   Gmail: {
     Users: {
       Settings: {
@@ -140,13 +199,15 @@ const context = {
   }
 };
 
-vm.createContext(context);
-for (const file of ['Constants.js', 'Helpers.js', 'GmailApi.js']) {
-  vm.runInContext(fs.readFileSync(path.join(appScriptRoot, file), 'utf8'), context, { filename: file });
-}
+loadAppScriptFiles(context);
 
-const listed = context.listAddressFilters_();
-assert.deepStrictEqual(clean(listed), [
+const sortSummaries = (summaries) => summaries.sort((left, right) =>
+  `${left.id}:${left.address}`.localeCompare(`${right.id}:${right.address}`)
+);
+const listed = sortSummaries(clean(context.listAddressFilters_()));
+const dashboardGroups = context.groupAddressFilters_(listed);
+testCase('dashboard listing expands email, query, name, and domain-fragment filter matches', () => {
+  assert.deepStrictEqual(listed, sortSummaries([
   {
     id: 'sender-filter',
     direction: 'from',
@@ -160,7 +221,8 @@ assert.deepStrictEqual(clean(listed), [
       }
     ],
     labels: ['Clients'],
-    archives: true
+    archives: true,
+    neverSpam: false
   },
   {
     id: 'multi-from-filter',
@@ -175,7 +237,8 @@ assert.deepStrictEqual(clean(listed), [
       }
     ],
     labels: ['Clients'],
-    archives: true
+    archives: true,
+    neverSpam: false
   },
   {
     id: 'multi-from-filter',
@@ -190,7 +253,8 @@ assert.deepStrictEqual(clean(listed), [
       }
     ],
     labels: ['Clients'],
-    archives: true
+    archives: true,
+    neverSpam: false
   },
   {
     id: 'merged-filter',
@@ -205,7 +269,8 @@ assert.deepStrictEqual(clean(listed), [
       }
     ],
     labels: ['Clients'],
-    archives: true
+    archives: true,
+    neverSpam: false
   },
   {
     id: 'merged-filter',
@@ -220,26 +285,109 @@ assert.deepStrictEqual(clean(listed), [
       }
     ],
     labels: ['Clients'],
-    archives: true
+    archives: true,
+    neverSpam: false
+  },
+  {
+    id: 'specifier-filter',
+    direction: 'from',
+    address: 'JPMorgan Chase',
+    labelIds: ['Label_1'],
+    labelDetails: [
+      {
+        id: 'Label_1',
+        name: 'Clients',
+        color: { backgroundColor: '#d7aefb', textColor: '#3c1f5b' }
+      }
+    ],
+    labels: ['Clients'],
+    archives: true,
+    neverSpam: true
+  },
+  {
+    id: 'specifier-filter',
+    direction: 'from',
+    address: '@otp.workday.com',
+    labelIds: ['Label_1'],
+    labelDetails: [
+      {
+        id: 'Label_1',
+        name: 'Clients',
+        color: { backgroundColor: '#d7aefb', textColor: '#3c1f5b' }
+      }
+    ],
+    labels: ['Clients'],
+    archives: true,
+    neverSpam: true
+  },
+  {
+    id: 'specifier-filter',
+    direction: 'from',
+    address: '@myworkday.com',
+    labelIds: ['Label_1'],
+    labelDetails: [
+      {
+        id: 'Label_1',
+        name: 'Clients',
+        color: { backgroundColor: '#d7aefb', textColor: '#3c1f5b' }
+      }
+    ],
+    labels: ['Clients'],
+    archives: true,
+    neverSpam: true
   }
-]);
+  ]));
+});
 
-const created = context.createAddressFilter_('to', 'team@example.com', 'Label_1');
-assert.deepStrictEqual(clean(created.criteria), { to: 'team@example.com' });
-assert.deepStrictEqual(clean(created.action), {
-  addLabelIds: ['Label_1'],
-  removeLabelIds: ['INBOX']
+testCase('dashboard merge eligibility only allows exact safe-merge groups', () => {
+  const normalSenderGroup = dashboardGroups.find((group) =>
+    group.labelId === 'Label_1' &&
+    group.archives &&
+    !group.neverSpam &&
+    group.from.includes('sender@example.com')
+  );
+  assert.strictEqual(context.canSafelyMergeDashboardGroup_(normalSenderGroup, 'from'), true);
+  assert.strictEqual(
+    context.canSafelyMergeDashboardGroup_({
+      ...normalSenderGroup,
+      from: normalSenderGroup.from.concat('complex@example.com')
+    }, 'from'),
+    false
+  );
+});
+
+const created = context.createAddressFilter_('to', 'team@example.com', 'Label_1', false);
+testCase('recipient filter creation applies the selected label and skips Inbox without changing Spam behavior', () => {
+  assert.deepStrictEqual(clean(created.criteria), { to: 'team@example.com' });
+  assert.deepStrictEqual(clean(created.action), {
+    addLabelIds: ['Label_1'],
+    removeLabelIds: ['INBOX']
+  });
+});
+
+const createdNeverSpam = context.createAddressFilter_('from', 'trusted@example.com', 'Label_1', true);
+testCase('filter creation adds Never send it to Spam only when requested', () => {
+  assert.deepStrictEqual(clean(createdNeverSpam.action), {
+    addLabelIds: ['Label_1'],
+    removeLabelIds: ['INBOX', 'SPAM']
+  });
 });
 
 const labels = context.listUserLabels_();
-assert.deepStrictEqual(clean(labels.map((label) => label.name)), ['Clients', 'Receipts']);
+testCase('user label listing excludes system labels and sorts by name', () => {
+  assert.deepStrictEqual(clean(labels.map((label) => label.name)), ['Clients', 'Receipts']);
+});
 
 const newLabel = context.createUserLabel_('Clients/Acme');
-assert.strictEqual(newLabel.id, 'Label_New');
-assert.strictEqual(newLabel.name, 'Clients/Acme');
+testCase('new label creation preserves the requested nested label name', () => {
+  assert.strictEqual(newLabel.id, 'Label_New');
+  assert.strictEqual(newLabel.name, 'Clients/Acme');
+});
 
 const exportFile = context.exportFiltersToDrive_();
-assert.strictEqual(exportFile.getName(), 'better-filters-gmail-export-manual-20260530-120000.json');
+testCase('manual export creates a timestamped JSON file in Drive', () => {
+  assert.strictEqual(exportFile.getName(), 'better-filters-gmail-export-manual-20260530-120000.json');
+});
 
 const imported = context.importFiltersFromJson_(JSON.stringify({
   version: 1,
@@ -251,49 +399,146 @@ const imported = context.importFiltersFromJson_(JSON.stringify({
     }
   ]
 }));
-assert.strictEqual(imported, 1);
+testCase('JSON import creates filters and missing labels without deleting existing filters', () => {
+  assert.strictEqual(imported, 1);
+  assert(hasCallNamed('labels.create'));
+  assert(!hasCallNamed('filters.remove'));
+  const importedFilter = filterStore.find((filter) => filter.criteria.from === 'imported@example.com');
+  assert(!importedFilter.action.removeLabelIds.includes('SPAM'));
+});
 
 const modifiedCount = context.backfillAddressFilter_('from', 'sender@example.com', 'Label_1');
-assert.strictEqual(modifiedCount, 2);
-
-const merged = context.createMergedAddressFilter_('from', ['a@example.com', 'b@example.com'], 'Label_1', true);
-assert.strictEqual(merged.created, true);
-assert.deepStrictEqual(clean(merged.filter.criteria), { from: 'a@example.com OR b@example.com' });
-assert.deepStrictEqual(clean(merged.filter.action), {
-  addLabelIds: ['Label_1'],
-  removeLabelIds: ['INBOX']
+testCase('backfill labels and archives each existing matching message', () => {
+  assert.strictEqual(modifiedCount, 2);
+  const modifyCalls = callsNamed('messages.modify');
+  assert.strictEqual(modifyCalls.length, 2);
+  assert(modifyCalls.every(([, payload]) => payload.removeLabelIds.length === 1 && payload.removeLabelIds[0] === 'INBOX'));
 });
-const mergedAgain = context.createMergedAddressFilter_('from', ['b@example.com', 'a@example.com'], 'Label_1', true);
-assert.strictEqual(mergedAgain.created, false);
-assert.strictEqual(mergedAgain.filter.id, merged.filter.id);
+
+testCase('filter creation message reports backfill failure without hiding created filter success', () => {
+  assert.strictEqual(
+    context.buildCreateFilterSuccessMessage_('sender@example.com', 0, 'Gmail timed out'),
+    'Filter created for sender@example.com, but existing mail could not be updated: Gmail timed out'
+  );
+});
+
+
+filterStore.push(
+  {
+    id: 'group-source-1',
+    criteria: { to: 'first@example.com' },
+    action: { addLabelIds: ['Label_2'] }
+  },
+  {
+    id: 'group-source-2',
+    criteria: { to: 'second@example.com' },
+    action: { addLabelIds: ['Label_2'] }
+  }
+);
+const groupMergeResult = context.mergeAddressFilterGroupSafely_(
+  'to',
+  'Label_2',
+  false,
+  false,
+  ['first@example.com', 'second@example.com']
+);
+testCase('per-label merge creates a verified replacement and removes its source filters', () => {
+  assert.strictEqual(groupMergeResult.created, 1);
+  assert.strictEqual(groupMergeResult.deleted, 2);
+  assert(!filterStore.some((filter) => filter.id === 'group-source-1'));
+  assert(!filterStore.some((filter) => filter.id === 'group-source-2'));
+  assert(filterStore.some((filter) =>
+    filter.criteria.to === 'first@example.com OR second@example.com' &&
+    filter.action.addLabelIds[0] === 'Label_2'
+  ));
+});
+
+filterStore.push(
+  {
+    id: 'existing-consolidated-filter',
+    criteria: { to: 'alpha@example.com OR beta@example.com' },
+    action: { addLabelIds: ['Label_3'], removeLabelIds: ['SPAM'] }
+  },
+  {
+    id: 'redundant-source-filter',
+    criteria: { to: 'alpha@example.com' },
+    action: { addLabelIds: ['Label_3'], removeLabelIds: ['SPAM'] }
+  }
+);
+const existingKeeperMergeResult = context.mergeAddressFilterGroupSafely_(
+  'to',
+  'Label_3',
+  false,
+  true,
+  ['alpha@example.com', 'beta@example.com']
+);
+testCase('per-label merge reuses an equivalent existing filter instead of creating a duplicate', () => {
+  assert.strictEqual(existingKeeperMergeResult.created, 0);
+  assert.strictEqual(existingKeeperMergeResult.deleted, 1);
+  assert(filterStore.some((filter) => filter.id === 'existing-consolidated-filter'));
+  assert(!filterStore.some((filter) => filter.id === 'redundant-source-filter'));
+});
 
 const mergeResult = context.mergeAllAddressFiltersSafely_();
-assert(mergeResult.created >= 1);
-assert(mergeResult.deleted >= 1);
-assert(filterStore.some((filter) => filter.criteria.from && filter.criteria.from.includes('sender@example.com')));
-assert(!filterStore.some((filter) => filter.id === 'sender-filter'));
-assert(filterStore.some((filter) => filter.id === 'subject-filter'));
+testCase('safe merge removes covered sources while preserving incompatible and complex filters', () => {
+  assert(mergeResult.created >= 1);
+  assert(mergeResult.deleted >= 1);
+  assert(filterStore.some((filter) => filter.criteria.from && filter.criteria.from.includes('sender@example.com')));
+  assert(filterStore.some((filter) => filter.criteria.from && filter.criteria.from.includes('JPMorgan Chase')));
+  assert(!filterStore.some((filter) => filter.id === 'sender-filter'));
+  assert(filterStore.some((filter) => filter.id === 'subject-filter'));
+});
+
+testCase('safe merge keeps filters with different Spam behavior in separate groups', () => {
+  const normalSpam = filterStore.find((filter) =>
+    filter.action &&
+    filter.action.addLabelIds &&
+    filter.action.addLabelIds.includes('Label_1') &&
+    filter.criteria.from &&
+    filter.criteria.from.includes('sender@example.com')
+  );
+  const neverSpam = filterStore.find((filter) =>
+    filter.action &&
+    filter.action.addLabelIds &&
+    filter.action.addLabelIds.includes('Label_1') &&
+    filter.criteria.from &&
+    filter.criteria.from.includes('JPMorgan Chase')
+  );
+  assert(normalSpam, 'A normal Spam-behavior Label_1 sender filter should exist');
+  assert(neverSpam, 'A Never Spam Label_1 sender filter should exist');
+  assert(!normalSpam.action.removeLabelIds.includes('SPAM'));
+  assert(neverSpam.action.removeLabelIds.includes('SPAM'));
+});
+
+const undoResult = context.undoLastMerge_();
+testCase('temporary undo restores source filters and removes newly created merged filters', () => {
+  assert(undoResult.message.includes('Restored'));
+  assert(filterStore.some((filter) => filter.criteria.from === 'sender@example.com'));
+  assert(filterStore.some((filter) => filter.criteria.from === 'JPMorgan Chase OR @otp.workday.com OR @myworkday.com'));
+});
 
 const addresses = context.getCurrentMessageAddresses_({
   gmail: { accessToken: 'token-1', messageId: 'msg-current' }
 });
-assert.deepStrictEqual(clean(addresses), {
-  from: ['sender@example.com'],
-  to: ['team@example.com'],
-  cc: ['copy@example.com']
+testCase('current message extraction reads From, To, and Cc addresses using the event access token', () => {
+  assert.deepStrictEqual(clean(addresses), {
+    from: ['sender@example.com'],
+    to: ['team@example.com'],
+    cc: ['copy@example.com']
+  });
+  assert(hasCallNamed('gmailApp.setCurrentMessageAccessToken'));
 });
 
-assert(!calls.some(([name]) => name.includes('.delete')), 'Sandbox should not record any delete calls');
+testCase('sandbox records no message, label, or unsupported filter delete calls', () => {
+  assert(!calls.some(([name]) => name.includes('.delete')), 'Sandbox should not record any delete calls');
+});
 
-const createCall = calls.find(([name]) => name === 'filters.create');
-assert(createCall, 'Filter creation should be exercised');
-assert.strictEqual(createCall[2], 'me');
+testCase('Gmail API calls target the authenticated user and use filter remove during verified merges', () => {
+  const createCall = callsNamed('filters.create')[0];
+  assert(createCall, 'Filter creation should be exercised');
+  assert.strictEqual(createCall[2], 'me');
+  const removeCalls = callsNamed('filters.remove');
+  assert(removeCalls.length >= 1);
+});
 
-const modifyCalls = calls.filter(([name]) => name === 'messages.modify');
-assert.strictEqual(modifyCalls.length, 2);
-assert(modifyCalls.every(([, payload]) => payload.removeLabelIds.length === 1 && payload.removeLabelIds[0] === 'INBOX'));
-
-const removeCalls = calls.filter(([name]) => name === 'filters.remove');
-assert(removeCalls.length >= 1);
-
-console.log('gmail api sandbox tests passed');
+printSummary('gmail api sandbox suite');
