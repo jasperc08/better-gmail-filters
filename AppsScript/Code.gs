@@ -44,11 +44,19 @@ function createFilterFromForm(e) {
     }
   }
 
+  return dashboardAfterChange_(buildCreateFilterSuccessMessage_(payload.address, backfillCount, backfillError));
+}
+
+function dashboardAfterChange_(message) {
+  var navigation = CardService.newNavigation().popToRoot();
+  try {
+    navigation.updateCard(buildDashboardCard_());
+  } catch (err) {
+    message += ' Reload to see changes.';
+  }
   return CardService.newActionResponseBuilder()
-    .setNotification(CardService.newNotification().setText(
-      buildCreateFilterSuccessMessage_(payload.address, backfillCount, backfillError)
-    ))
-    .setNavigation(CardService.newNavigation().popToRoot().updateCard(buildDashboardCard_()))
+    .setNotification(CardService.newNotification().setText(message))
+    .setNavigation(navigation)
     .build();
 }
 
@@ -74,10 +82,7 @@ function mergeAllDashboardFilters() {
   try {
     var result = mergeAllAddressFiltersSafely_();
 
-    return CardService.newActionResponseBuilder()
-      .setNotification(CardService.newNotification().setText(result.message))
-      .setNavigation(CardService.newNavigation().popToRoot().updateCard(buildDashboardCard_()))
-      .build();
+    return dashboardAfterChange_(result.message);
   } catch (err) {
     return buildErrorResponse_('Merge failed: ' + err.message);
   }
@@ -86,10 +91,7 @@ function mergeAllDashboardFilters() {
 function undoLastMerge() {
   try {
     var result = undoLastMerge_();
-    return CardService.newActionResponseBuilder()
-      .setNotification(CardService.newNotification().setText(result.message))
-      .setNavigation(CardService.newNavigation().popToRoot().updateCard(buildDashboardCard_()))
-      .build();
+    return dashboardAfterChange_(result.message);
   } catch (err) {
     return buildErrorResponse_('Undo failed: ' + err.message);
   }
@@ -117,10 +119,7 @@ function importFiltersFromForm(e) {
   var form = getFormInputs_(e);
   try {
     var created = importFiltersFromJson_(form.filtersJson || '');
-    return CardService.newActionResponseBuilder()
-      .setNotification(CardService.newNotification().setText('Imported ' + created + ' filters.'))
-      .setNavigation(CardService.newNavigation().popToRoot().updateCard(buildDashboardCard_()))
-      .build();
+    return dashboardAfterChange_('Imported ' + created + ' filters.');
   } catch (err) {
     return buildErrorResponse_('Import failed: ' + err.message);
   }
@@ -128,14 +127,15 @@ function importFiltersFromForm(e) {
 
 function expandDashboardGroup(e) {
   var params = getActionParams_(e);
-  var group = findDashboardGroup_(params.expandedGroup);
+  var filters = listRawFilters_();
+  var group = findDashboardGroup_(params.expandedGroup, filters);
 
   if (!group) {
     return buildErrorResponse_('That label group could not be found. Reload filters and try again.');
   }
 
   return CardService.newActionResponseBuilder()
-    .setNavigation(CardService.newNavigation().pushCard(buildExpandedGroupCard_(group)))
+    .setNavigation(CardService.newNavigation().pushCard(buildExpandedGroupCard_(group, filters)))
     .build();
 }
 
@@ -153,16 +153,16 @@ function createMergedDashboardFilter(e) {
     return buildErrorResponse_('At least two addresses are needed to create a merged filter.');
   }
 
-  var result = mergeAddressFilterGroupSafely_(direction, group.labelId, group.archives, group.neverSpam, addresses);
-
-  return CardService.newActionResponseBuilder()
-    .setNotification(CardService.newNotification().setText(result.message))
-    .setNavigation(CardService.newNavigation().updateCard(buildDashboardCard_()))
-    .build();
+  try {
+    var result = mergeAddressFilterGroupSafely_(direction, group.labelId, group.archives, group.neverSpam, addresses);
+    return dashboardAfterChange_(result.message);
+  } catch (err) {
+    return buildErrorResponse_('Merge failed: ' + err.message);
+  }
 }
 
-function findDashboardGroup_(key) {
-  return groupAddressFilters_(listAddressFilters_()).filter(function(group) {
+function findDashboardGroup_(key, filters) {
+  return groupAddressFilters_(listAddressFilters_(filters)).filter(function(group) {
     return group.key === key;
   })[0];
 }

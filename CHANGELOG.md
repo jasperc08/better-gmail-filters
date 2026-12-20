@@ -2,7 +2,13 @@
 
 All notable changes to Better Filters for Gmail will be documented here.
 
-## Unreleased
+## 0.2.0 (in development)
+
+- Batch up to 100 matching message updates and reuse the filter list while viewing a group.
+- Serialize merge, undo and import per account. Verify restored rules before removing replacements.
+- Validate version 1 imports before writing, skip exact matches and report interrupted imports.
+- Keep success notifications when reloading the dashboard fails.
+
 
 - Simplified filter creation to one prefilled editable address field and clarified archiving and the 100-message backfill cap.
 - Deduplicated recipient suggestions and clarified the breadth of recipient filters.

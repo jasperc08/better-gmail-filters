@@ -1,5 +1,5 @@
-function listAddressFilters_() {
-  var filters = listRawFilters_();
+function listAddressFilters_(filters) {
+  filters = filters || listRawFilters_();
   var labelMap = getLabelMap_();
 
   return filters
@@ -50,41 +50,44 @@ function buildAddressFilterAction_(labelId, archives, neverSpam) {
     : { addLabelIds: [labelId] };
 }
 
-function mergeAllAddressFiltersSafely_() {
-  var beforeFilters = listRawFilters_();
-  var groups = buildMergeableGroups_(beforeFilters);
-
-  if (!groups.length) {
-    return {
-      created: 0,
-      deleted: 0,
-      skipped: beforeFilters.length,
-      message: 'No safely mergeable address filter groups were found.'
-    };
+function withFilterLock_(operation) {
+  var lock = LockService.getUserLock();
+  lock.waitLock(5000);
+  try {
+    return operation();
+  } finally {
+    lock.releaseLock();
   }
+}
 
-  return replaceMergeGroupsSafely_(beforeFilters, groups, 'merge');
+function mergeAllAddressFiltersSafely_() {
+  return mergeFiltersSafely_(null);
 }
 
 function mergeAddressFilterGroupSafely_(direction, labelId, archives, neverSpam, addresses) {
-  var beforeFilters = listRawFilters_();
-  var groups = buildMergeableGroups_(beforeFilters);
-  var target = findMergeableGroup_(groups, direction, labelId, archives, neverSpam, addresses);
-
-  if (!target) {
-    return {
-      created: 0,
-      deleted: 0,
-      skipped: beforeFilters.length,
-      message: 'No safely mergeable source filters were found for this label group.'
-    };
-  }
-
-  return replaceMergeGroupsSafely_(beforeFilters, [target], 'label-merge');
+  return mergeFiltersSafely_({ direction: direction, labelId: labelId, archives: archives,
+    neverSpam: neverSpam, addresses: addresses });
 }
 
-function getDashboardMergeEligibility_(dashboardGroup) {
-  var groups = buildMergeableGroups_(listRawFilters_());
+function mergeFiltersSafely_(selection) {
+  return withFilterLock_(function() {
+    var before = listRawFilters_();
+    var groups = buildMergeableGroups_(before);
+    if (selection) {
+      var target = findMergeableGroup_(groups, selection.direction, selection.labelId,
+        selection.archives, selection.neverSpam, selection.addresses);
+      groups = target ? [target] : [];
+    }
+    if (!groups.length) {
+      return { created: 0, deleted: 0, skipped: before.length,
+        message: 'No compatible filter groups found. Reload to see current rules.' };
+    }
+    return replaceMergeGroupsSafely_(before, groups, selection ? 'label-merge' : 'merge');
+  });
+}
+
+function getDashboardMergeEligibility_(dashboardGroup, filters) {
+  var groups = buildMergeableGroups_(filters || listRawFilters_());
   return {
     from: canSafelyMergeDashboardGroupFromMergeableGroups_(groups, dashboardGroup, 'from'),
     to: canSafelyMergeDashboardGroupFromMergeableGroups_(groups, dashboardGroup, 'to')
@@ -127,110 +130,109 @@ function buildMergeableGroups_(filters) {
 }
 
 function replaceMergeGroupsSafely_(beforeFilters, groups, reason) {
-  var lock = LockService.getUserLock();
-  lock.waitLock(30000);
+  var replacements = [];
   try {
-    var replacements = groups.map(function(group) {
+    groups.forEach(function(group) {
       var existing = findFilterCoveringGroup_(beforeFilters, group);
-      return {
+      replacements.push({
         group: group,
         filter: existing || createMergedAddressFilterUnchecked_(group.direction, group.addresses, group.labelId, group.archives, group.neverSpam),
         created: !existing
-      };
+      });
     });
-
-    var afterCreateFilters = listRawFilters_();
-    var verification = verifyReplacementFilters_(afterCreateFilters, replacements);
-    if (!verification.ok) {
-      removeCreatedReplacementFilters_(replacements);
-      return {
-        created: 0,
-        deleted: 0,
-        skipped: beforeFilters.length,
-        message: verification.message
-      };
-    }
-
-    var deleteIds = groups.reduce(function(ids, group) {
-      return ids.concat(group.filterIds);
-    }, []);
-    deleteIds = uniqueStrings_(deleteIds);
-    var keeperIds = replacements.map(function(replacement) {
-      return replacement.filter.id;
-    });
-    deleteIds = deleteIds.filter(function(filterId) {
-      return keeperIds.indexOf(filterId) === -1;
-    });
-
-    var deletedFilters = beforeFilters.filter(function(filter) {
-      return deleteIds.indexOf(filter.id) !== -1;
-    });
-    var removedIds = [];
-    for (var i = 0; i < deleteIds.length; i += 1) {
-      try {
-        Gmail.Users.Settings.Filters.remove('me', deleteIds[i]);
-        removedIds.push(deleteIds[i]);
-      } catch (err) {
-        restoreRemovedFilters_(deletedFilters, removedIds);
-        removeCreatedReplacementFilters_(replacements);
-        throw new Error('Could not remove source filter ' + deleteIds[i] + ': ' + err.message + '. Previously removed source filters were recreated.');
-      }
-    }
-
-    var afterDeleteFilters = listRawFilters_();
-    var afterDeleteIds = afterDeleteFilters.map(function(filter) {
-      return filter.id;
-    });
-    var actuallyRemovedIds = deleteIds.filter(function(filterId) {
-      return afterDeleteIds.indexOf(filterId) === -1;
-    });
-    var removalVerification = verifySourceFiltersRemoved_(afterDeleteFilters, deleteIds);
-    if (!removalVerification.ok) {
-      restoreRemovedFilters_(deletedFilters, actuallyRemovedIds);
-      removeCreatedReplacementFilters_(replacements);
-      throw new Error(removalVerification.message);
-    }
-    var afterVerification = verifyReplacementFilters_(afterDeleteFilters, replacements);
-
-    if (!afterVerification.ok) {
-      restoreRemovedFilters_(deletedFilters, actuallyRemovedIds);
-      removeCreatedReplacementFilters_(replacements);
-      throw new Error('Merge created filters and deleted originals, but final verification failed: ' + afterVerification.message);
-    }
-
-    var undoAvailable = saveMergeSnapshot_({
-      reason: reason,
-      createdFilterIds: replacements.filter(function(replacement) {
-        return replacement.created;
-      }).map(function(replacement) {
-        return replacement.filter.id;
-      }),
-      deletedFilters: deletedFilters
-    });
-
-    return {
-      created: replacements.filter(function(replacement) {
-        return replacement.created;
-      }).length,
-      deleted: deleteIds.length,
-      skipped: beforeFilters.length - deleteIds.length,
-      message: 'Merged ' + deleteIds.length + ' old filters into ' + replacements.length + ' consolidated filters.' +
-        (undoAvailable ? ' Temporary undo is available in Tools.' : ' Temporary undo could not be saved.')
-    };
-  } finally {
-    lock.releaseLock();
+    var verification = verifyReplacementFilters_(listRawFilters_(), replacements);
+    if (!verification.ok) throw new Error(verification.message);
+  } catch (err) {
+    removeCreatedReplacementFilters_(replacements);
+    throw err;
   }
+
+  var deleteIds = groups.reduce(function(ids, group) {
+    return ids.concat(group.filterIds);
+  }, []);
+  deleteIds = uniqueStrings_(deleteIds);
+  var keeperIds = replacements.map(function(replacement) {
+    return replacement.filter.id;
+  });
+  deleteIds = deleteIds.filter(function(filterId) {
+    return keeperIds.indexOf(filterId) === -1;
+  });
+
+  var deletedFilters = beforeFilters.filter(function(filter) {
+    return deleteIds.indexOf(filter.id) !== -1;
+  });
+  try {
+    deleteIds.forEach(function(id) {
+      Gmail.Users.Settings.Filters.remove('me', id);
+    });
+    var after = listRawFilters_();
+    var removal = verifySourceFiltersRemoved_(after, deleteIds);
+    if (!removal.ok || !verifyReplacementFilters_(after, replacements).ok) {
+      throw new Error('Gmail could not verify the merged rules.');
+    }
+  } catch (err) {
+    // A timed-out removal may have succeeded. Keep coverage until originals are verified.
+    try {
+      restoreMissingFilters_(deletedFilters);
+    } catch (restoreError) {
+      throw new Error('Recovery incomplete. Check Gmail filters before retrying. Replacements were retained.');
+    }
+    removeCreatedReplacementFilters_(replacements);
+    throw new Error('Original filters restored. ' + err.message);
+  }
+
+  var undoAvailable = saveMergeSnapshot_({
+    reason: reason,
+    createdFilterIds: replacements.filter(function(replacement) {
+      return replacement.created;
+    }).map(function(replacement) {
+      return replacement.filter.id;
+    }),
+    deletedFilters: deletedFilters
+  });
+
+  return {
+    created: replacements.filter(function(replacement) {
+      return replacement.created;
+    }).length,
+    deleted: deleteIds.length,
+    skipped: beforeFilters.length - deleteIds.length,
+    message: 'Merged ' + deleteIds.length + ' old filters into ' + replacements.length + ' consolidated filters.' +
+      (undoAvailable ? ' Temporary undo is available in Tools.' : ' Temporary undo could not be saved.')
+  };
 }
 
-function restoreRemovedFilters_(deletedFilters, removedIds) {
-  deletedFilters.forEach(function(filter) {
-    if (removedIds.indexOf(filter.id) !== -1) {
-      Gmail.Users.Settings.Filters.create({
-        criteria: filter.criteria || {},
-        action: filter.action || {}
-      }, 'me');
-    }
+// Ignore Gmail-assigned IDs and property order when retrying an interrupted operation.
+function filterKey_(filter) {
+  function entries(obj) {
+    return Object.keys(obj).sort().map(function(key) {
+      return [key, Array.isArray(obj[key]) ? obj[key].slice().sort() : obj[key]];
+    });
+  }
+  return JSON.stringify([entries(filter.criteria || {}), entries(filter.action || {})]);
+}
+
+function restoreMissingFilters_(originals) {
+  function missing(filters) {
+    var counts = Object.create(null);
+    filters.forEach(function(filter) {
+      var key = filterKey_(filter);
+      counts[key] = (counts[key] || 0) + 1;
+    });
+    return originals.filter(function(filter) {
+      var key = filterKey_(filter);
+      if (!counts[key]) return true;
+      counts[key]--;
+      return false;
+    });
+  }
+  var pending = missing(listRawFilters_());
+  pending.forEach(function(filter) {
+    Gmail.Users.Settings.Filters.create({ criteria: filter.criteria, action: filter.action }, 'me');
   });
+  var current = listRawFilters_();
+  if (missing(current).length) throw new Error('Could not verify restored filters. Retry undo.');
+  return { restored: pending.length, ids: current.map(function(filter) { return filter.id; }) };
 }
 
 function removeCreatedReplacementFilters_(replacements) {
@@ -248,6 +250,7 @@ function removeCreatedReplacementFilters_(replacements) {
 function saveMergeSnapshot_(snapshot) {
   try {
     var cache = CacheService.getUserCache();
+    cache.remove(MERGE_SNAPSHOT_CACHE_KEY_);
     cache.put(
       MERGE_SNAPSHOT_CACHE_KEY_,
       JSON.stringify(snapshot),
@@ -261,6 +264,10 @@ function saveMergeSnapshot_(snapshot) {
 }
 
 function undoLastMerge_() {
+  return withFilterLock_(restoreLastMerge_);
+}
+
+function restoreLastMerge_() {
   var cache = CacheService.getUserCache();
   var value = cache.get(MERGE_SNAPSHOT_CACHE_KEY_);
   if (!value) {
@@ -268,21 +275,10 @@ function undoLastMerge_() {
   }
 
   var snapshot = JSON.parse(value);
-  var restored = 0;
-  (snapshot.deletedFilters || []).forEach(function(filter) {
-    Gmail.Users.Settings.Filters.create({
-      criteria: filter.criteria || {},
-      action: filter.action || {}
-    }, 'me');
-    restored += 1;
-  });
-
-  var currentIds = listRawFilters_().map(function(filter) {
-    return filter.id;
-  });
+  var recovery = restoreMissingFilters_(snapshot.deletedFilters);
   var removed = 0;
   (snapshot.createdFilterIds || []).forEach(function(filterId) {
-    if (currentIds.indexOf(filterId) !== -1) {
+    if (recovery.ids.indexOf(filterId) !== -1) {
       Gmail.Users.Settings.Filters.remove('me', filterId);
       removed += 1;
     }
@@ -290,7 +286,7 @@ function undoLastMerge_() {
   cache.remove(MERGE_SNAPSHOT_CACHE_KEY_);
 
   return {
-    message: 'Restored ' + restored + ' source filters and removed ' + removed + ' merged filters.'
+    message: 'Restored ' + recovery.restored + ' source filters and removed ' + removed + ' merged filters.'
   };
 }
 
@@ -408,10 +404,44 @@ function exportFiltersToDrive_() {
 
 function importFiltersFromJson_(jsonText) {
   var payload = JSON.parse(jsonText);
-  if (!payload || !payload.filters || !payload.filters.length) {
-    throw new Error('The JSON does not contain a filters array.');
+  if (!payload || payload.version !== FILTER_EXPORT_VERSION_ ||
+      !Array.isArray(payload.filters) || !payload.filters.length) {
+    throw new Error('Choose a nonempty version ' + FILTER_EXPORT_VERSION_ + ' filter export.');
   }
+  payload.filters.forEach(validateImportedFilter_);
+  return withFilterLock_(function() { return importValidatedFilters_(payload.filters); });
+}
 
+function validateImportedFilter_(filter, index) {
+  function text(value) {
+    return typeof value === 'string' && value.trim().length > 0;
+  }
+  var criteria = filter && filter.criteria;
+  var action = filter && filter.action;
+  var validCriteria = criteria && Object.keys(criteria).some(function(key) {
+    return text(criteria[key]) || criteria[key] === true || criteria[key] > 0;
+  }) && Object.keys(criteria).every(function(key) {
+    if (['hasAttachment', 'excludeChats'].includes(key)) return typeof criteria[key] === 'boolean';
+    if (key === 'size') return Number.isSafeInteger(criteria[key]) && criteria[key] >= 0;
+    if (key === 'sizeComparison') return ['larger', 'smaller'].includes(criteria[key]);
+    return ['from', 'to', 'subject', 'query', 'negatedQuery'].includes(key) && text(criteria[key]);
+  });
+  var validAction = action && Object.keys(action).length && Object.keys(action).every(function(key) {
+    if (key === 'forward') return text(action.forward);
+    if (!['addLabelIds', 'removeLabelIds'].includes(key) ||
+        !Array.isArray(action[key]) || !action[key].length) return false;
+    return action[key].every(function(id, position) {
+      return text(id) && (isSystemLabelId_(id) || (key === 'addLabelIds' &&
+        Array.isArray(filter.labelNames) && text(filter.labelNames[position])));
+    });
+  });
+  if (!validCriteria || !validAction) {
+    throw new Error('Invalid or unsupported filter at position ' + (index + 1) + '. Nothing imported.');
+  }
+}
+
+function importValidatedFilters_(filters) {
+  var existing = new Set(listRawFilters_().map(filterKey_));
   var existingLabels = listUserLabels_();
   var labelByName = existingLabels.reduce(function(map, label) {
     map[label.name] = label;
@@ -419,13 +449,21 @@ function importFiltersFromJson_(jsonText) {
   }, Object.create(null));
   var created = 0;
 
-  payload.filters.forEach(function(filter) {
-    var imported = {
-      criteria: filter.criteria || {},
-      action: rewriteImportedActionLabels_(filter.action || {}, filter.labelNames || [], labelByName)
-    };
-    Gmail.Users.Settings.Filters.create(imported, 'me');
-    created += 1;
+  filters.forEach(function(filter, index) {
+    try {
+      var imported = {
+        criteria: filter.criteria,
+        action: rewriteImportedActionLabels_(filter.action, filter.labelNames || [], labelByName)
+      };
+      var key = filterKey_(imported);
+      if (existing.has(key)) return;
+      Gmail.Users.Settings.Filters.create(imported, 'me');
+      existing.add(key);
+      created++;
+    } catch (err) {
+      throw new Error('Stopped at filter ' + (index + 1) + '. Confirmed ' + created +
+        ' new filters. New labels may remain. Retry skips exact matches. ' + err.message);
+    }
   });
 
   return created;
@@ -498,29 +536,25 @@ function createUserLabel_(name) {
 
 function backfillAddressFilter_(direction, address, labelId) {
   var query = buildSearchQuery_(direction, address);
+  var ids = [];
   var pageToken;
-  var updated = 0;
-
   do {
     var response = Gmail.Users.Messages.list('me', {
-      q: query,
-      maxResults: Math.min(50, MAX_BACKFILL_MESSAGES_ - updated),
-      pageToken: pageToken
+      q: query, maxResults: MAX_BACKFILL_MESSAGES_ - ids.length,
+      pageToken: pageToken, fields: 'messages/id,nextPageToken'
     });
-    var messages = response.messages || [];
+    ids = uniqueStrings_(ids.concat((response.messages || []).map(function(message) {
+      return message.id;
+    }))).slice(0, MAX_BACKFILL_MESSAGES_);
+    pageToken = response.nextPageToken;
+  } while (pageToken && ids.length < MAX_BACKFILL_MESSAGES_);
 
-    messages.forEach(function(message) {
-      Gmail.Users.Messages.modify({
-        addLabelIds: [labelId],
-        removeLabelIds: [INBOX_LABEL_ID_]
-      }, 'me', message.id);
-      updated += 1;
-    });
-
-    pageToken = updated < MAX_BACKFILL_MESSAGES_ ? response.nextPageToken : null;
-  } while (pageToken && updated < MAX_BACKFILL_MESSAGES_);
-
-  return updated;
+  if (ids.length) {
+    Gmail.Users.Messages.batchModify({
+      ids: ids, addLabelIds: [labelId], removeLabelIds: [INBOX_LABEL_ID_]
+    }, 'me');
+  }
+  return ids.length;
 }
 
 function getCurrentMessageAddresses_(e) {

@@ -11,6 +11,8 @@ function recordingWidget(type) {
     get(target, method) {
       if (typeof method !== 'string' || Object.hasOwn(target, method)) return target[method];
       if (method === 'build') return () => target;
+      if (method === 'popToRoot') return () => proxy;
+      if (['updateCard', 'pushCard'].includes(method)) return value => { target.children.push([value]); return proxy; };
       if (method.startsWith('set')) return value => { target[method] = value; return proxy; };
       if (method.startsWith('add')) return (...values) => { target.children.push(values); return proxy; };
       return target[method];
@@ -67,6 +69,32 @@ testCase('expanded rules escape markup and preserve eligible merge actions', () 
 testCase('authorization errors are displayed as escaped text', () => {
   const all = nodes(context.buildAuthorizationCard_({ message: '<b>failure</b>' }));
   assert(all.some(node => node.setText === '&lt;b&gt;failure&lt;/b&gt;'));
+});
+
+['Utils.gs', 'GmailApi.gs', 'Code.gs'].forEach(file => {
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../AppsScript', file), 'utf8'), context);
+});
+
+testCase('opening a group reads filters once and still shows the eligible merge action', () => {
+  let reads = 0;
+  context.listRawFilters_ = () => {
+    reads++;
+    return ['a', 'b'].map(id => ({
+      id, criteria: { from: id + '@example.com' }, action: { addLabelIds: ['Label_1'] }
+    }));
+  };
+  context.getLabelMap_ = () => ({ Label_1: 'Clients' });
+  const result = context.expandDashboardGroup({ parameters: { expandedGroup: 'Label_1::inbox::normal-spam' } });
+  assert.strictEqual(reads, 1);
+  assert(result.setNavigation);
+  assert(nodes(result)
+    .some(node => node.setText === 'Merge senders'));
+});
+
+testCase('refresh failure retains the completed operation notification', () => {
+  context.buildDashboardCard_ = () => { throw Error('quota'); };
+  context.mergeAllAddressFiltersSafely_ = () => ({ message: 'Merged two rules.' });
+  assert.match(context.mergeAllDashboardFilters().setNotification.setText, /Merged two rules.*Reload/);
 });
 
 printSummary('card structure suite');

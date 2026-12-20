@@ -2,9 +2,9 @@
 
 ![release](https://img.shields.io/badge/release-v0.1.0-blue?style=flat&logo=github&logoColor=%23ffffff)
 
-Version: `0.1.0`
+Development version: `0.2.0-dev.0`
 
-Release date: June 8, 2026
+Previous release (0.1.0): June 8, 2026
 
 Better Filters for Gmail is a Google Workspace Gmail add-on built with Apps Script. It helps create, review, export, import, and safely merge sender and recipient Gmail filters from inside Gmail.
 
@@ -17,7 +17,7 @@ Better Filters for Gmail is a Google Workspace Gmail add-on built with Apps Scri
 - Create filters that apply a label and skip the main Inbox, with an optional "Never send it to Spam" action.
 - Optionally apply a new filter to up to 100 existing matching messages.
 - Export Gmail filters to a JSON file in Google Drive.
-- Import filters from exported JSON, creating missing user labels by name.
+- Import version 1 JSON exports, creating missing user labels by name and skipping exact matches. Unsupported entries, including removal of unmapped user labels, stop validation before writes. A Gmail error can leave completed changes in place. Retry with the same file to skip exact matches.
 - Replace a label group's simple sender or recipient filters with one verified merged filter that preserves its Spam behavior.
 - Safely merge simple address filters in bulk after confirmation, with temporary undo snapshots and verification.
 
@@ -77,9 +77,9 @@ Use a non-primary Gmail account or a dedicated test account.
 4. Open a test email and create a sender filter.
 5. Create a recipient filter with a new label.
 6. Confirm new filters are added without deleting existing filters.
-7. Test optional backfill on disposable messages.
+7. Test optional backfill with zero, one and over 100 disposable matches. Verify only the first 100 receive the label and skip Inbox.
 8. Open `Tools`, export filters, and confirm a JSON file appears in Drive.
-9. Import that JSON in a test account and confirm filters are recreated.
+9. Import that JSON in a test account and confirm filters are recreated. Repeat and verify no duplicate rules appear.
 10. Use `Merge senders` or `Merge recipients` from a label detail card and confirm the covered source filters are removed.
 11. Use `Merge all` only in a test mailbox first and confirm filters with different Spam behavior remain separate.
 

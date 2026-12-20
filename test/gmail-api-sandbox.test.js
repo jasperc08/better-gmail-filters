@@ -174,9 +174,8 @@ const context = {
             messages: [{ id: 'msg-1' }, { id: 'msg-2' }]
           };
         },
-        modify(payload, userId, messageId) {
-          calls.push(['messages.modify', payload, userId, messageId]);
-          return { id: messageId, labelIds: payload.addLabelIds };
+        batchModify(payload, userId) {
+          calls.push(['messages.batchModify', payload, userId]);
         },
         delete() {
           throw new Error('Messages.delete must never be called');
@@ -454,9 +453,9 @@ testCase('merging an already consolidated mailbox makes no writes or undo change
 
 testCase('backfill labels and archives each existing matching message', () => {
   assert.strictEqual(modifiedCount, 2);
-  const modifyCalls = callsNamed('messages.modify');
-  assert.strictEqual(modifyCalls.length, 2);
-  assert(modifyCalls.every(([, payload]) => payload.removeLabelIds.length === 1 && payload.removeLabelIds[0] === 'INBOX'));
+  assert.deepStrictEqual(clean(callsNamed('messages.batchModify')), [
+    ['messages.batchModify', { ids: ['msg-1', 'msg-2'], addLabelIds: ['Label_1'], removeLabelIds: ['INBOX'] }, 'me']
+  ]);
 });
 
 testCase('filter creation message reports backfill failure without hiding created filter success', () => {
@@ -583,6 +582,115 @@ testCase('Gmail API calls target the authenticated user and use filter remove du
   assert.strictEqual(createCall[2], 'me');
   const removeCalls = callsNamed('filters.remove');
   assert(removeCalls.length >= 1);
+});
+
+const api = context.Gmail.Users.Settings.Filters;
+function simulate(name, filters, test) {
+  testCase(name, () => {
+    const previous = filterStore;
+    const original = { ...api };
+    const messages = { ...context.Gmail.Users.Messages };
+    const cache = context.__cache;
+    const lock = context.LockService.getUserLock;
+    context.__cache = {};
+    filterStore = clean(filters);
+    try { test(); } finally {
+      filterStore = previous;
+      Object.assign(api, original);
+      Object.assign(context.Gmail.Users.Messages, messages);
+      context.__cache = cache;
+      context.LockService.getUserLock = lock;
+    }
+  });
+}
+const sources = ['a','b','c','d'].map((id, i) => ({
+  id, criteria: { from: id + '@example.com' },
+  action: { addLabelIds: [i < 2 ? 'Label_1' : 'Label_2'] }
+}));
+
+simulate('empty backfill does not write and pagination batches 100 unique IDs once', [], () => {
+  const messages = context.Gmail.Users.Messages;
+  const count = callsNamed('messages.batchModify').length;
+  messages.list = () => ({});
+  assert.strictEqual(context.backfillAddressFilter_('to', 'a@example.com', 'Label_1'), 0);
+  assert.strictEqual(callsNamed('messages.batchModify').length, count);
+  let pages = 0;
+  messages.list = (_, options) => {
+    assert.strictEqual(options.q, 'to:a@example.com');
+    assert.strictEqual(options.maxResults, [100, 40, 1][pages]);
+    const start = [0, 59, 99][pages++];
+    return { messages: Array.from({ length: Math.min(60, options.maxResults) }, (_, i) => ({ id: String(start+i) })), nextPageToken: 'more' };
+  };
+  assert.strictEqual(context.backfillAddressFilter_('to', 'a@example.com', 'Label_1'), 100);
+  assert.strictEqual(callsNamed('messages.batchModify').length, count + 1);
+  assert.strictEqual(new Set(callsNamed('messages.batchModify').at(-1)[1].ids).size, 100);
+});
+
+simulate('failed second replacement rolls back the first without touching sources', sources, () => {
+  const create = api.create;
+  api.create = (body, user) => {
+    if (body.action.addLabelIds[0] === 'Label_2') throw Error('quota');
+    return create(body, user);
+  };
+  assert.throws(() => context.mergeAllAddressFiltersSafely_(), /quota/);
+  assert.deepStrictEqual(filterStore, sources);
+});
+
+simulate('timeout after removal restores the missing original before cleanup', sources, () => {
+  const remove = api.remove;
+  api.remove = (user, id) => {
+    remove(user, id);
+    if (id === 'a') throw Error('timeout');
+  };
+  assert.throws(() => context.mergeAllAddressFiltersSafely_(), /restored/);
+  assert.deepStrictEqual(filterStore.map(context.filterKey_).sort(), sources.map(context.filterKey_).sort());
+});
+
+simulate('interrupted undo can resume without duplicate originals or premature deletion', sources, () => {
+  context.mergeAllAddressFiltersSafely_();
+  const create = api.create;
+  api.create = (body, user) => {
+    const result = create(body, user);
+    if (body.criteria.from === 'b@example.com') throw Error('timeout');
+    return result;
+  };
+  assert.throws(() => context.undoLastMerge_(), /timeout/);
+  assert.strictEqual(filterStore.filter(f => f.criteria.from.includes(' OR ')).length, 2);
+  api.create = create;
+  context.undoLastMerge_();
+  assert.deepStrictEqual(filterStore.map(context.filterKey_).sort(), sources.map(context.filterKey_).sort());
+  assert.match(context.undoLastMerge_().message, /No temporary/);
+});
+
+simulate('busy user lock prevents merge and undo from reading stale state', sources, () => {
+  const before = calls.length;
+  context.LockService.getUserLock = () => ({ waitLock() { throw Error('busy'); } });
+  assert.throws(() => context.mergeAllAddressFiltersSafely_(), /busy/);
+  assert.throws(() => context.undoLastMerge_(), /busy/);
+  assert.strictEqual(calls.length, before);
+});
+
+const incoming = sources.slice(0,2).map(f => ({ ...f, labelNames: ['Clients'] }));
+simulate('unsupported versions and malformed later entries abort before any writes', [], () => {
+  const before = calls.length;
+  for (const payload of [{ version: 2, filters: incoming }, { version: 1, filters: [...incoming, {}] }]) {
+    assert.throws(() => context.importFiltersFromJson_(JSON.stringify(payload)));
+  }
+  assert.strictEqual(calls.length, before);
+});
+
+simulate('retry after partial import skips matching rules', [], () => {
+  const json = JSON.stringify({ version: 1, filters: incoming });
+  const create = api.create;
+  api.create = (body, user) => {
+    if (filterStore.length) throw Error('quota');
+    return create(body, user);
+  };
+  assert.throws(() => context.importFiltersFromJson_(json), /filter 2.*Confirmed 1/);
+  api.create = create;
+  assert.strictEqual(context.importFiltersFromJson_(json), 1);
+  assert.strictEqual(context.importFiltersFromJson_(json), 0);
+  assert.strictEqual(filterStore.length, 2);
 });
 
 printSummary('gmail api sandbox suite');

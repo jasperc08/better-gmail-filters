@@ -224,7 +224,7 @@ function buildImportFiltersCard_() {
       .setMultiline(true)
       .setHint('{ "version": 1, "filters": [...] }'))
     .addWidget(CardService.newTextParagraph().setText(
-      'Import creates new filters and missing labels. It does not delete or update existing filters.'
+      'Import creates missing labels and skips exact matches. Review the export first. Rules can forward or delete incoming mail.'
     ))
     .addWidget(CardService.newTextButton()
       .setText('Import filters')
@@ -255,8 +255,8 @@ function buildDashboardGroupSection_(group) {
   return section;
 }
 
-function buildExpandedGroupCard_(group) {
-  var eligibility = getDashboardMergeEligibility_(group);
+function buildExpandedGroupCard_(group, filters) {
+  var eligibility = getDashboardMergeEligibility_(group, filters);
   var card = CardService.newCardBuilder()
     .setHeader(CardService.newCardHeader()
       .setTitle(group.label)
