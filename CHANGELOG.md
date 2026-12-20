@@ -4,6 +4,8 @@ All notable changes to Better Filters for Gmail will be documented here.
 
 ## 0.2.0 (in development)
 
+- Cache display labels per user for five minutes. Reload bypasses the cache, and saving still validates against Gmail.
+- Paginate dashboards above 15 groups and show the matching group page after filter creation.
 - Reuse the current user label list during filter creation and reject missing or system labels before saving.
 - Skip label reads for dashboards without labeled address matches. Combine the label and match count in one widget per group.
 - Build dashboard rows without repeatedly copying the growing list of matches.

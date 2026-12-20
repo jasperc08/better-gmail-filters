@@ -1,12 +1,27 @@
-function buildDashboardCard_(labelMap) {
-  var filters = listAddressFilters_(null, labelMap);
+function buildDashboardCard_(labelMap, requestedPage, focusGroup, forceRefresh) {
+  var filters = listAddressFilters_(null, labelMap, forceRefresh);
   var groups = groupAddressFilters_(filters);
+  var pages = Math.ceil(groups.length / DASHBOARD_PAGE_SIZE_);
+  var page = Math.max(0, Math.min(Math.floor(Number(requestedPage) || 0), pages - 1));
+  if (pages > 1) {
+    groups.sort(function(a, b) {
+      return a.label.localeCompare(b.label) || a.key.localeCompare(b.key);
+    });
+    if (focusGroup) {
+      var index = groups.findIndex(function(group) {
+        return group.labelId === focusGroup.labelId && group.archives && group.neverSpam === focusGroup.neverSpam;
+      });
+      if (index >= 0) page = Math.floor(index / DASHBOARD_PAGE_SIZE_);
+    }
+  }
+  var start = page * DASHBOARD_PAGE_SIZE_;
   var card = CardService.newCardBuilder()
     .setHeader(CardService.newCardHeader()
       .setTitle('Better Filters')
-      .setSubtitle(groups.length + ' groups - ' + filters.length + ' address matches'));
+      .setSubtitle(pages > 1 ? 'Page ' + (page + 1) + ' of ' + pages + ' · ' + groups.length + ' groups'
+        : groups.length + ' groups - ' + filters.length + ' address matches'));
 
-  card.addSection(buildDashboardActionsSection_());
+  card.addSection(buildDashboardActionsSection_(page));
 
   if (!filters.length) {
     card.addSection(CardService.newCardSection()
@@ -14,10 +29,21 @@ function buildDashboardCard_(labelMap) {
     return card.build();
   }
 
-  groups.forEach(function(group) {
+  groups.slice(start, start + DASHBOARD_PAGE_SIZE_).forEach(function(group) {
     card.addSection(buildDashboardGroupSection_(group));
   });
 
+  if (pages > 1) {
+    var buttons = CardService.newButtonSet();
+    function addPageButton(title, target) {
+      buttons.addButton(CardService.newTextButton().setText(title)
+        .setOnClickAction(CardService.newAction().setFunctionName('showDashboardPage')
+          .setParameters({ page: String(target) })));
+    }
+    if (page > 0) addPageButton('Previous', page - 1);
+    if (page + 1 < pages) addPageButton('Next', page + 1);
+    card.addSection(CardService.newCardSection().addWidget(buttons));
+  }
   return card.build();
 }
 
@@ -41,7 +67,7 @@ function buildMessageCard_(e) {
 
 function buildCreateFilterCard_(params) {
   params = params || {};
-  var labels = listUserLabels_();
+  var labels = listUserLabels_(true);
   var card = CardService.newCardBuilder()
     .setHeader(CardService.newCardHeader()
       .setTitle('Create filter')
@@ -140,12 +166,12 @@ function buildErrorCard_(title, message) {
   return card.build();
 }
 
-function buildDashboardActionsSection_() {
+function buildDashboardActionsSection_(page) {
   return CardService.newCardSection()
     .addWidget(CardService.newButtonSet()
       .addButton(CardService.newTextButton()
         .setText('Reload')
-        .setOnClickAction(CardService.newAction().setFunctionName('refreshDashboard')))
+        .setOnClickAction(CardService.newAction().setFunctionName('refreshDashboard').setParameters({ page: String(page) })))
       .addButton(CardService.newTextButton()
         .setText('New filter')
         .setTextButtonStyle(CardService.TextButtonStyle.FILLED)

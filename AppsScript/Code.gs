@@ -45,13 +45,15 @@ function createFilterFromForm(e) {
     }
   }
 
-  return dashboardAfterChange_(buildCreateFilterSuccessMessage_(payload.address, backfillCount, backfillError), labelMap);
+  return dashboardAfterChange_(buildCreateFilterSuccessMessage_(payload.address, backfillCount, backfillError), labelMap, {
+    labelId: label.id, neverSpam: payload.neverSpam
+  });
 }
 
-function dashboardAfterChange_(message, labelMap) {
+function dashboardAfterChange_(message, labelMap, focusGroup) {
   var navigation = CardService.newNavigation().popToRoot();
   try {
-    navigation.updateCard(buildDashboardCard_(labelMap));
+    navigation.updateCard(buildDashboardCard_(labelMap, 0, focusGroup));
   } catch (err) {
     message += ' Reload to see changes.';
   }
@@ -61,9 +63,19 @@ function dashboardAfterChange_(message, labelMap) {
     .build();
 }
 
-function refreshDashboard() {
+function refreshDashboard(e) {
+  invalidateLabels_();
+  return renderDashboardPage_(e, true);
+}
+
+function showDashboardPage(e) {
+  return renderDashboardPage_(e, false);
+}
+
+function renderDashboardPage_(e, forceRefresh) {
+  var page = getActionParams_(e).page;
   return CardService.newActionResponseBuilder()
-    .setNavigation(CardService.newNavigation().updateCard(buildDashboardCard_()))
+    .setNavigation(CardService.newNavigation().updateCard(buildDashboardCard_(null, page, null, forceRefresh)))
     .build();
 }
 

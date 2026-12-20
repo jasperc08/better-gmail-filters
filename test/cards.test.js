@@ -79,6 +79,12 @@ function mailboxTest(name, run) {
   testCase(name, () => {
     const calls = [];
     const filters = [];
+    const cache = new Map();
+    context.CacheService = { getUserCache: () => ({
+      get: key => cache.get(key) || null,
+      put(key, value, seconds) { cache.set(key, value); cache.seconds = seconds; },
+      remove: key => cache.delete(key)
+    }) };
     const labels = [{ id: 'Label_1', name: 'Clients & Co', type: 'user' },
       { id: 'TRASH', name: 'Trash', type: 'system' }];
     context.Gmail = { Users: {
@@ -103,7 +109,7 @@ function mailboxTest(name, run) {
       }
       return context.createFilterFromForm({ commonEventObject: { formInputs } });
     }
-    run({ calls, filters, labels, submit });
+    run({ calls, filters, labels, submit, cache });
   });
 }
 
@@ -138,6 +144,86 @@ mailboxTest('new label is fetched after creation and displayed immediately', ({ 
   assert.deepStrictEqual(calls, ['create label', 'save', 'filters', 'labels']);
   assert(card.some(n => String(n.setText).includes('Orders')));
 });
+
+function rule(id) {
+  return { id, criteria: { from: id + '@example.com' }, action: { addLabelIds: [id] } };
+}
+
+mailboxTest('warm dashboard and form share labels but rules stay fresh, including on expiry', ({ calls, filters, cache }) => {
+  filters.push(rule('Label_1'));
+  context.buildDashboardCard_();
+  assert.strictEqual(cache.seconds, 300);
+  context.buildCreateFilterCard_({});
+  filters[0].criteria.from = 'changed@example.com';
+  assert(nodes(context.buildDashboardCard_()).some(n => n.setText === 'changed@example.com'));
+  assert.deepStrictEqual(calls, ['filters', 'labels', 'filters']);
+  cache.clear();
+  context.buildCreateFilterCard_({});
+  assert.strictEqual(calls.at(-1), 'labels');
+});
+
+mailboxTest('stale picker cannot save a deleted label and creation clears only display cache', ({ labels, submit, cache, calls }) => {
+  context.buildCreateFilterCard_({});
+  labels.shift();
+  assert.match(submit({ labelId: 'Label_1' }).setNotification.setText, /could not be found/);
+  assert(!calls.includes('save'));
+  cache.set(context.MERGE_SNAPSHOT_CACHE_KEY_, 'undo');
+  context.createUserLabel_('New');
+  assert.strictEqual(cache.size, 1);
+  assert.strictEqual(cache.get(context.MERGE_SNAPSHOT_CACHE_KEY_), 'undo');
+  assert.strictEqual(context.listUserLabels_(true)[0].name, 'New');
+});
+
+mailboxTest('unavailable cache falls back to live labels', ({ calls, submit }) => {
+  context.CacheService.getUserCache = () => { throw Error('unavailable'); };
+  context.buildCreateFilterCard_({});
+  submit({ labelId: 'Label_1' });
+  assert.deepStrictEqual(calls, ['labels', 'labels', 'save', 'filters']);
+});
+
+mailboxTest('page controls traverse all groups and clamp after mailbox changes', ({ labels, filters, calls }) => {
+  for (let i = 30; i >= 0; i--) {
+    const id = 'L' + String(i).padStart(2, '0');
+    labels.push({ id, name: id, type: 'user' });
+    filters.push(rule(id));
+  }
+  const read = result => nodes(result).filter(n => n.setParameters?.expandedGroup)
+    .map(n => n.setParameters.expandedGroup.split('::')[0]);
+  const page = i => context.showDashboardPage({ commonEventObject: { parameters: { page: String(i) } } });
+  const first = page(0), second = page(1), last = page(2);
+  assert.deepStrictEqual([first, second, last].map(x => read(x).length), [15, 15, 1]);
+  assert.deepStrictEqual([first, second, last].flatMap(read), filters.map(f => f.id).sort());
+  assert(!nodes(first).some(n => n.setText === 'Previous'));
+  assert(!nodes(last).some(n => n.setText === 'Next'));
+  assert.deepStrictEqual(nodes(second).filter(n => n.setFunctionName === 'showDashboardPage').map(n => n.setParameters.page), ['0','2']);
+  assert.deepStrictEqual(calls, ['filters','labels','filters','filters']);
+  assert.deepStrictEqual(read(context.refreshDashboard({ parameters: { page: '1' } })), read(second));
+  filters.length = 15;
+  const reduced = page(2);
+  assert.strictEqual(read(reduced).length, 15);
+  assert(!nodes(reduced).some(n => n.setFunctionName === 'showDashboardPage'));
+});
+
+for (const direction of ['from', 'to']) {
+  mailboxTest(direction + ' save shows the matching page and honors both optional actions', ({ filters, labels, submit }) => {
+    for (let i = 0; i < 15; i++) {
+      const id = 'A' + i;
+      labels.push({ id, name: id, type: 'user' });
+      filters.push(rule(id));
+    }
+    let query, batch;
+    context.Gmail.Users.Messages = {
+      list(user, options) { query = options.q; return { messages: [{ id: 'old' }] }; },
+      batchModify(body) { batch = body; }
+    };
+    const result = submit({ direction, labelId: 'Label_1', applyExisting: 'true', neverSpam: 'true' });
+    assert.strictEqual(query, direction + ':a@example.com');
+    assert.strictEqual(filters.at(-1).criteria[direction], 'a@example.com');
+    assert.deepStrictEqual([...filters.at(-1).action.removeLabelIds], ['INBOX','SPAM']);
+    assert.deepStrictEqual([...batch.removeLabelIds], ['INBOX']);
+    assert(nodes(result).some(n => n.setText === 'a@example.com'));
+  });
+}
 
 testCase('opening a group reads filters once and still shows the eligible merge action', () => {
   let reads = 0;

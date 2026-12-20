@@ -1,5 +1,5 @@
 function getActionParams_(e) {
-  return e && e.parameters ? e.parameters : {};
+  return (e && e.commonEventObject && e.commonEventObject.parameters) || (e && e.parameters) || {};
 }
 
 function getFormInputs_(e) {

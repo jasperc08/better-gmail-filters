@@ -65,7 +65,9 @@ The local suite prints each named test case and a per-suite pass/fail summary. I
 - Current-message address extraction.
 - Guards against unsupported or unintended delete API calls.
 
-The dashboard reads current filters on every load. When saving to an existing label, the same request uses one fresh label list for validation and the updated dashboard. A concurrent label rename may appear on the next reload. No dashboard data is cached across requests.
+The dashboard reads current filters on every load. When saving to an existing label, the same request uses one fresh label list for validation and the updated dashboard. The dashboard and create form share a per-user cache of label IDs, names, types and colors for up to five minutes. Reload bypasses the cache. Creating a label invalidates it. Imports and saves check live labels. If a label changes in Gmail, use Reload before reopening the form.
+
+Above 15 groups, the dashboard sorts by label name and shows 15 groups per page. Previous and Next refresh the rules. Saving a filter opens the page containing its group. Tools still operates across the mailbox.
 
 Gmail UI behavior and real OAuth permissions still need to be verified with an Apps Script test deployment.
 

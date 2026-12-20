@@ -1,10 +1,10 @@
-function listAddressFilters_(filters, labelMap) {
+function listAddressFilters_(filters, labelMap, forceRefresh) {
   var summaries = [];
   (filters || listRawFilters_()).forEach(function(filter) {
     var matches = dashboardMatches_(filter);
     if (!matches.length) return;
     if (!labelMap && filter.action && (filter.action.addLabelIds || []).length) {
-      labelMap = getLabelMap_();
+      labelMap = getLabelMap_(!forceRefresh);
     }
     summarizeFiltersForDashboard_(filter, labelMap || {}, matches).forEach(function(row) {
       summaries.push(row);
@@ -499,9 +499,37 @@ function rewriteImportedActionLabels_(action, labelNames, labelByName) {
   return rewritten;
 }
 
-function listUserLabels_() {
-  var response = Gmail.Users.Labels.list('me');
-  return (response.labels || [])
+// Only display paths opt into cached labels. Writes always resolve names and IDs live.
+function readLabels_(allowCached) {
+  if (allowCached) {
+    try {
+      var cached = JSON.parse(CacheService.getUserCache().get(LABEL_CACHE_KEY_));
+      if (Array.isArray(cached) && cached.every(function(label) {
+        return label && label.id && typeof label.name === 'string' && label.type;
+      })) return cached;
+    } catch (err) {
+      // A cache miss or unreadable entry must never prevent a Gmail read.
+    }
+  }
+  var labels = Gmail.Users.Labels.list('me', { fields: 'labels(id,name,type,color)' }).labels || [];
+  try {
+    CacheService.getUserCache().put(LABEL_CACHE_KEY_, JSON.stringify(labels), LABEL_CACHE_SECONDS_);
+  } catch (err) {
+    // Large label lists can exceed the cache limit.
+  }
+  return labels;
+}
+
+function invalidateLabels_() {
+  try {
+    CacheService.getUserCache().remove(LABEL_CACHE_KEY_);
+  } catch (err) {
+    // The display cache also expires automatically.
+  }
+}
+
+function listUserLabels_(allowCached) {
+  return readLabels_(allowCached)
     .filter(function(label) {
       return label.type === 'user';
     })
@@ -510,20 +538,23 @@ function listUserLabels_() {
     });
 }
 
-function getLabelMap_() {
-  var response = Gmail.Users.Labels.list('me');
-  return (response.labels || []).reduce(function(map, label) {
+function getLabelMap_(allowCached) {
+  return readLabels_(allowCached).reduce(function(map, label) {
     map[label.id] = label;
     return map;
   }, Object.create(null));
 }
 
 function createUserLabel_(name) {
-  return Gmail.Users.Labels.create({
-    name: name,
-    labelListVisibility: 'labelShow',
-    messageListVisibility: 'show'
-  }, 'me');
+  try {
+    return Gmail.Users.Labels.create({
+      name: name,
+      labelListVisibility: 'labelShow',
+      messageListVisibility: 'show'
+    }, 'me');
+  } finally {
+    invalidateLabels_();
+  }
 }
 
 function backfillAddressFilter_(direction, address, labelId) {
