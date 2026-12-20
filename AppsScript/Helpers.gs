@@ -75,17 +75,24 @@ function normalizeLabelColor_(color) {
   };
 }
 
-function summarizeFiltersForDashboard_(filter, labelMap) {
+function dashboardMatches_(filter) {
   var criteria = filter.criteria || {};
   var matches = criteria.query ? parseAddressQuery_(criteria.query) : [];
-  if (!matches.length) {
-    matches = parseCriterionSpecifiers_(criteria.from, 'from')
-      .concat(parseCriterionSpecifiers_(criteria.to, 'to'));
-  }
-  return matches.map(function(match) {
-    var matchCriteria = {};
-    matchCriteria[match.direction] = match.address;
-    return summarizeFilter_({ id: filter.id, criteria: matchCriteria, action: filter.action }, labelMap);
+  if (matches.length) return matches;
+  if (!criteria.from && !criteria.to) return [];
+  return parseCriterionSpecifiers_(criteria.from, 'from')
+    .concat(parseCriterionSpecifiers_(criteria.to, 'to'));
+}
+
+function summarizeFiltersForDashboard_(filter, labelMap, matches) {
+  matches = matches || dashboardMatches_(filter);
+  // Label details and actions are shared by every address on this rule.
+  var summary = summarizeFilter_(filter, labelMap);
+  return matches.map(function(match, index) {
+    var row = index ? Object.assign({}, summary) : summary;
+    row.direction = match.direction;
+    row.address = match.address;
+    return row;
   });
 }
 

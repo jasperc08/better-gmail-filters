@@ -1,5 +1,5 @@
-function buildDashboardCard_(e) {
-  var filters = listAddressFilters_();
+function buildDashboardCard_(labelMap) {
+  var filters = listAddressFilters_(null, labelMap);
   var groups = groupAddressFilters_(filters);
   var card = CardService.newCardBuilder()
     .setHeader(CardService.newCardHeader()
@@ -238,9 +238,8 @@ function buildImportFiltersCard_() {
 function buildDashboardGroupSection_(group) {
   var section = CardService.newCardSection();
 
-  section.addWidget(CardService.newTextParagraph().setText(buildLabelChipHtml_(group)));
   section.addWidget(CardService.newDecoratedText()
-    .setText(buildGroupSummary_(group))
+    .setText(buildLabelChipHtml_(group) + ' · ' + buildGroupSummary_(group))
     .setBottomLabel((group.archives ? 'Skips Inbox' : 'Keeps in Inbox') + (group.neverSpam ? ' - Never Spam' : ''))
     .setWrapText(true)
     .setButton(CardService.newTextButton()

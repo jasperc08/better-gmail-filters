@@ -75,6 +75,70 @@ testCase('authorization errors are displayed as escaped text', () => {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../AppsScript', file), 'utf8'), context);
 });
 
+function mailboxTest(name, run) {
+  testCase(name, () => {
+    const calls = [];
+    const filters = [];
+    const labels = [{ id: 'Label_1', name: 'Clients & Co', type: 'user' },
+      { id: 'TRASH', name: 'Trash', type: 'system' }];
+    context.Gmail = { Users: {
+      Labels: {
+        list() { calls.push('labels'); return { labels }; },
+        create(body) {
+          calls.push('create label');
+          const label = { ...body, id: 'Label_2', type: 'user' };
+          labels.push(label);
+          return label;
+        }
+      },
+      Settings: { Filters: {
+        list() { calls.push('filters'); return { filter: filters }; },
+        create(body) { calls.push('save'); filters.push({ ...body, id: 'saved' }); }
+      } }
+    } };
+    function submit(fields) {
+      const formInputs = {};
+      for (const [key, value] of Object.entries({ manualAddress: 'a@example.com', ...fields })) {
+        formInputs[key] = { stringInputs: { value: [value] } };
+      }
+      return context.createFilterFromForm({ commonEventObject: { formInputs } });
+    }
+    run({ calls, filters, labels, submit });
+  });
+}
+
+mailboxTest('dashboard skips unused labels and reads fresh data on reload', ({ calls, filters, labels }) => {
+  filters.push({ criteria: { subject: 'receipt' }, action: { addLabelIds: ['Label_1'] } });
+  context.buildDashboardCard_();
+  assert.deepStrictEqual(calls, ['filters']);
+  filters.push({ criteria: { from: 'a@example.com' }, action: { addLabelIds: ['Label_1'] } });
+  const card = nodes(context.refreshDashboard());
+  assert(card.some(n => String(n.setText).includes('Clients &amp; Co')));
+  labels[0].name = 'Renamed';
+  assert(nodes(context.refreshDashboard()).some(n => String(n.setText).includes('Renamed')));
+  assert.deepStrictEqual(calls.slice(1), ['filters', 'labels', 'filters', 'labels']);
+});
+
+mailboxTest('existing label validated once and saved rule shown from Gmail', ({ calls, submit }) => {
+  const card = nodes(submit({ labelId: 'Label_1' }));
+  assert.deepStrictEqual(calls, ['labels', 'save', 'filters']);
+  assert(card.some(n => n.setText === 'a@example.com'));
+  assert(card.some(n => String(n.setText).includes('Clients &amp; Co')));
+});
+
+mailboxTest('deleted and system labels cannot receive new rules', ({ calls, submit }) => {
+  for (const labelId of ['Label_gone', 'TRASH']) {
+    assert.match(submit({ labelId }).setNotification.setText, /could not be found/);
+  }
+  assert.deepStrictEqual(calls, ['labels', 'labels']);
+});
+
+mailboxTest('new label is fetched after creation and displayed immediately', ({ calls, submit }) => {
+  const card = nodes(submit({ newLabelName: 'Orders' }));
+  assert.deepStrictEqual(calls, ['create label', 'save', 'filters', 'labels']);
+  assert(card.some(n => String(n.setText).includes('Orders')));
+});
+
 testCase('opening a group reads filters once and still shows the eligible merge action', () => {
   let reads = 0;
   context.listRawFilters_ = () => {

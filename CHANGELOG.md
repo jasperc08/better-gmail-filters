@@ -4,6 +4,9 @@ All notable changes to Better Filters for Gmail will be documented here.
 
 ## 0.2.0 (in development)
 
+- Reuse the current user label list during filter creation and reject missing or system labels before saving.
+- Skip label reads for dashboards without labeled address matches. Combine the label and match count in one widget per group.
+- Build dashboard rows without repeatedly copying the growing list of matches.
 - Batch up to 100 matching message updates and reuse the filter list while viewing a group.
 - Serialize merge, undo and import per account. Verify restored rules before removing replacements.
 - Validate version 1 imports before writing, skip exact matches and report interrupted imports.

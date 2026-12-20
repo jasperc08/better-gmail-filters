@@ -25,11 +25,12 @@ function createFilterFromForm(e) {
     return buildErrorResponse_('Choose an existing label or enter a new label name.');
   }
 
+  var labelMap = payload.newLabelName ? null : getLabelMap_();
   var label = payload.newLabelName
     ? createUserLabel_(payload.newLabelName)
-    : getLabelById_(payload.existingLabelId);
+    : labelMap[payload.existingLabelId];
 
-  if (!label) {
+  if (!label || !label.id || (!payload.newLabelName && label.type !== 'user')) {
     return buildErrorResponse_('That label could not be found. Reload filters and try again.');
   }
 
@@ -44,13 +45,13 @@ function createFilterFromForm(e) {
     }
   }
 
-  return dashboardAfterChange_(buildCreateFilterSuccessMessage_(payload.address, backfillCount, backfillError));
+  return dashboardAfterChange_(buildCreateFilterSuccessMessage_(payload.address, backfillCount, backfillError), labelMap);
 }
 
-function dashboardAfterChange_(message) {
+function dashboardAfterChange_(message, labelMap) {
   var navigation = CardService.newNavigation().popToRoot();
   try {
-    navigation.updateCard(buildDashboardCard_());
+    navigation.updateCard(buildDashboardCard_(labelMap));
   } catch (err) {
     message += ' Reload to see changes.';
   }
@@ -176,7 +177,7 @@ function withAuthorization_(builderName, e) {
 
   try {
     if (builderName === 'buildDashboardCard_') {
-      return buildDashboardCard_(e);
+      return buildDashboardCard_();
     }
     return buildMessageCard_(e);
   } catch (err) {

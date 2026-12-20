@@ -1,11 +1,16 @@
-function listAddressFilters_(filters) {
-  filters = filters || listRawFilters_();
-  var labelMap = getLabelMap_();
-
-  return filters
-    .reduce(function(summaries, filter) {
-      return summaries.concat(summarizeFiltersForDashboard_(filter, labelMap));
-    }, []);
+function listAddressFilters_(filters, labelMap) {
+  var summaries = [];
+  (filters || listRawFilters_()).forEach(function(filter) {
+    var matches = dashboardMatches_(filter);
+    if (!matches.length) return;
+    if (!labelMap && filter.action && (filter.action.addLabelIds || []).length) {
+      labelMap = getLabelMap_();
+    }
+    summarizeFiltersForDashboard_(filter, labelMap || {}, matches).forEach(function(row) {
+      summaries.push(row);
+    });
+  });
+  return summaries;
 }
 
 function listRawFilters_() {
@@ -507,23 +512,10 @@ function listUserLabels_() {
 
 function getLabelMap_() {
   var response = Gmail.Users.Labels.list('me');
-  var labels = response.labels || [];
-  return labels.reduce(function(map, label) {
-    map[label.id] = {
-      id: label.id,
-      name: label.name,
-      type: label.type,
-      color: label.color || null
-    };
+  return (response.labels || []).reduce(function(map, label) {
+    map[label.id] = label;
     return map;
   }, Object.create(null));
-}
-
-function getLabelById_(labelId) {
-  if (!labelId) {
-    return null;
-  }
-  return Gmail.Users.Labels.get('me', labelId);
 }
 
 function createUserLabel_(name) {

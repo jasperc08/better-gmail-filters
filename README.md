@@ -65,6 +65,8 @@ The local suite prints each named test case and a per-suite pass/fail summary. I
 - Current-message address extraction.
 - Guards against unsupported or unintended delete API calls.
 
+The dashboard reads current filters on every load. When saving to an existing label, the same request uses one fresh label list for validation and the updated dashboard. A concurrent label rename may appear on the next reload. No dashboard data is cached across requests.
+
 Gmail UI behavior and real OAuth permissions still need to be verified with an Apps Script test deployment.
 
 ## Manual Verification
@@ -73,7 +75,7 @@ Use a non-primary Gmail account or a dedicated test account.
 
 1. Note the current filters in Gmail settings.
 2. Install the test deployment.
-3. Open Gmail and confirm the dashboard lists filters grouped by label.
+3. Open Gmail and confirm the dashboard lists filters grouped by label. Check long label names and match counts on a narrow sidebar. Compare several runs of onHomepage and createFilterFromForm in Apps Script Executions against the same mailbox and actions on the previous version.
 4. Open a test email and create a sender filter.
 5. Create a recipient filter with a new label.
 6. Confirm new filters are added without deleting existing filters.
