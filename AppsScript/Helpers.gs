@@ -3,7 +3,7 @@ function parseEmailAddresses_(value) {
     return [];
   }
 
-  var seen = {};
+  var seen = Object.create(null);
   return String(value)
     .split(',')
     .map(function(part) {
@@ -77,29 +77,16 @@ function normalizeLabelColor_(color) {
 
 function summarizeFiltersForDashboard_(filter, labelMap) {
   var criteria = filter.criteria || {};
-  var queryMatches = criteria.query ? parseAddressQuery_(criteria.query) : [];
-
-  if (queryMatches.length) {
-    return queryMatches.map(function(match) {
-      var copy = JSON.parse(JSON.stringify(filter));
-      copy.criteria = {};
-      copy.criteria[match.direction] = match.address;
-      return summarizeFilter_(copy, labelMap);
-    });
+  var matches = criteria.query ? parseAddressQuery_(criteria.query) : [];
+  if (!matches.length) {
+    matches = parseCriterionSpecifiers_(criteria.from, 'from')
+      .concat(parseCriterionSpecifiers_(criteria.to, 'to'));
   }
-
-  if (criteria.from || criteria.to) {
-    return parseCriterionAddresses_(criteria.from, 'from')
-      .concat(parseCriterionAddresses_(criteria.to, 'to'))
-      .map(function(match) {
-        var copy = JSON.parse(JSON.stringify(filter));
-        copy.criteria = {};
-        copy.criteria[match.direction] = match.address;
-        return summarizeFilter_(copy, labelMap);
-      });
-  }
-
-  return [];
+  return matches.map(function(match) {
+    var matchCriteria = {};
+    matchCriteria[match.direction] = match.address;
+    return summarizeFilter_({ id: filter.id, criteria: matchCriteria, action: filter.action }, labelMap);
+  });
 }
 
 function parseAddressQuery_(query) {
@@ -150,42 +137,40 @@ function parseLegacyDirectionalQuery_(text) {
 }
 
 function parsePureDirectionalQuery_(query) {
-  var text = stripOuterWrapper_(String(query || '').trim());
-  if (!text) {
-    return [];
-  }
-
-  var wrappedMatch = text.match(/^(from|to):\s*\((.*)\)$/i);
-  if (wrappedMatch) {
-    return parseCriterionSpecifiers_(wrappedMatch[2], wrappedMatch[1].toLowerCase());
-  }
-
-  var terms = splitOrTerms_(text);
-  if (terms.length > 1) {
-    var matches = [];
-    for (var i = 0; i < terms.length; i += 1) {
-      var directional = terms[i].match(/^(from|to):\s*(.+)$/i);
-      if (!directional) {
+  var original = String(query || '').trim();
+  var text = stripOuterWrapper_(original);
+  var matches = [];
+  var wrapped = text.match(/^(from|to):\s*\((.*)\)$/i);
+  if (wrapped) {
+    matches = parseCriterionSpecifiers_(wrapped[2], wrapped[1].toLowerCase());
+  } else {
+    var terms = splitOrTerms_(text);
+    if (terms.length > 1) {
+      for (var i = 0; i < terms.length; i += 1) {
+        var directional = terms[i].match(/^(from|to):\s*(.+)$/i);
+        if (!directional) {
+          return [];
+        }
+        matches = matches.concat(parseCriterionSpecifiers_(directional[2], directional[1].toLowerCase()));
+      }
+    } else {
+      matches = parseLegacyDirectionalQuery_(text);
+      var reconstructed = matches.map(function(match) {
+        return match.direction + ':' + match.address;
+      }).join(' ');
+      // Adjacent search operators imply AND unless enclosed in Gmail's OR braces.
+      var braced = original.charAt(0) === '{' && wrapperCoversEntireValue_(original);
+      if (reconstructed.toLowerCase() !== text.replace(/\s+/g, ' ').toLowerCase() ||
+          (matches.length > 1 && !braced)) {
         return [];
       }
-      matches = matches.concat(parseCriterionSpecifiers_(directional[2], directional[1].toLowerCase()));
     }
-    return matches;
   }
-
-  var legacyMatches = parseLegacyDirectionalQuery_(text);
-  var legacyText = legacyMatches.map(function(match) {
-    return match.direction + ':' + match.address;
-  }).join(' ');
-  if (legacyMatches.length && legacyText.toLowerCase() === text.replace(/\s+/g, ' ').toLowerCase()) {
-    return legacyMatches;
-  }
-
-  return [];
-}
-
-function parseCriterionAddresses_(value, direction) {
-  return parseCriterionSpecifiers_(value, direction);
+  // This is intentionally narrower than the display parser: never reinterpret
+  // extra search operators or nested boolean expressions as address matches.
+  return matches.some(function(match) {
+    return /[:(){}]|\b(?:AND|NOT)\b|^-/i.test(match.address);
+  }) ? [] : matches;
 }
 
 function parseCriterionSpecifiers_(value, direction) {
@@ -311,7 +296,7 @@ function wrapperCoversEntireValue_(value) {
 
 
 function groupAddressFilters_(filters) {
-  var groupsByKey = {};
+  var groupsByKey = Object.create(null);
   var groups = [];
 
   filters.forEach(function(filter) {
@@ -335,8 +320,8 @@ function groupAddressFilters_(filters) {
           neverSpam: Boolean(filter.neverSpam),
           from: [],
           to: [],
-          fromSeen: {},
-          toSeen: {}
+          fromSeen: Object.create(null),
+          toSeen: Object.create(null)
         };
         groups.push(groupsByKey[key]);
       }
@@ -380,7 +365,7 @@ function buildMergedFilterQuery_(addresses) {
 
 function uniqueAddresses_(addresses) {
   var unique = [];
-  var seen = {};
+  var seen = Object.create(null);
 
   (addresses || []).forEach(function(address) {
     var value = String(address || '').trim();
@@ -406,7 +391,7 @@ function buildMergeableFilterEntry_(filter) {
     return action[key] !== null && action[key] !== undefined && action[key] !== '';
   });
 
-  if (addLabelIds.length !== 1 || !addLabelIds[0] || isSystemLabelIdForHelpers_(addLabelIds[0])) {
+  if (addLabelIds.length !== 1 || !addLabelIds[0] || isSystemLabelId_(addLabelIds[0])) {
     return null;
   }
 
@@ -428,9 +413,9 @@ function buildMergeableFilterEntry_(filter) {
 
   var matches = [];
   if (criteria.from) {
-    matches = parseCriterionAddresses_(criteria.from, 'from');
+    matches = parseCriterionSpecifiers_(criteria.from, 'from');
   } else if (criteria.to) {
-    matches = parseCriterionAddresses_(criteria.to, 'to');
+    matches = parseCriterionSpecifiers_(criteria.to, 'to');
   } else if (criteria.query) {
     matches = parsePureDirectionalQuery_(criteria.query);
   } else {
@@ -495,7 +480,7 @@ function normalizeSpecifierKey_(value) {
 }
 
 function groupMergeableFilterEntries_(entries) {
-  var groupsByKey = {};
+  var groupsByKey = Object.create(null);
   var groups = [];
 
   entries.forEach(function(entry) {
@@ -508,7 +493,7 @@ function groupMergeableFilterEntries_(entries) {
         archives: entry.archives,
         neverSpam: Boolean(entry.neverSpam),
         addresses: [],
-        addressSeen: {},
+        addressSeen: Object.create(null),
         filterIds: []
       };
       groups.push(groupsByKey[key]);
@@ -529,17 +514,17 @@ function groupMergeableFilterEntries_(entries) {
   });
 
   return groups.filter(function(group) {
-    return group.addresses.length > 1 && group.filterIds.length > 0;
+    return group.addresses.length > 1 && group.filterIds.length > 1;
   });
 }
 
-function isSystemLabelIdForHelpers_(labelId) {
+function isSystemLabelId_(labelId) {
   return ['INBOX', 'SPAM', 'TRASH', 'UNREAD', 'STARRED', 'IMPORTANT', 'SENT', 'DRAFT', 'CATEGORY_PERSONAL', 'CATEGORY_SOCIAL', 'CATEGORY_PROMOTIONS', 'CATEGORY_UPDATES', 'CATEGORY_FORUMS'].indexOf(labelId) !== -1;
 }
 
 function uniqueStrings_(values) {
   var unique = [];
-  var seen = {};
+  var seen = Object.create(null);
 
   (values || []).forEach(function(value) {
     var normalized = String(value || '');
@@ -578,7 +563,6 @@ if (typeof module !== 'undefined') {
     summarizeFiltersForDashboard_: summarizeFiltersForDashboard_,
     parseAddressQuery_: parseAddressQuery_,
     parsePureDirectionalQuery_: parsePureDirectionalQuery_,
-    parseCriterionAddresses_: parseCriterionAddresses_,
     parseCriterionSpecifiers_: parseCriterionSpecifiers_,
     parseSpecifierList_: parseSpecifierList_,
     groupAddressFilters_: groupAddressFilters_,

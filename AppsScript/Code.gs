@@ -99,8 +99,8 @@ function exportFilters() {
   try {
     var file = exportFiltersToDrive_();
     return CardService.newActionResponseBuilder()
-      .setNotification(CardService.newNotification().setText('Export saved to Drive: ' + file.getName()))
-      .setOpenLink(CardService.newOpenLink().setUrl(file.getUrl()))
+      .setNotification(CardService.newNotification().setText('Export saved to Drive: ' + file.name))
+      .setOpenLink(CardService.newOpenLink().setUrl(file.url))
       .build();
   } catch (err) {
     return buildErrorResponse_('Export failed: ' + err.message);

@@ -14,7 +14,7 @@ const {
   summarizeFiltersForDashboard_,
   parseAddressQuery_,
   parsePureDirectionalQuery_,
-  parseCriterionAddresses_,
+  parseCriterionSpecifiers_,
   parseSpecifierList_,
   groupAddressFilters_,
   buildMergedFilterQuery_,
@@ -204,7 +204,7 @@ testCase('specifier parser extracts names, domain fragments, and email addresses
 
 testCase('criterion parser returns directional matches for non-email sender specifiers', () => {
   assert.deepStrictEqual(
-    parseCriterionAddresses_('JPMorgan Chase OR @otp.workday.com OR @myworkday.com', 'from'),
+    parseCriterionSpecifiers_('JPMorgan Chase OR @otp.workday.com OR @myworkday.com', 'from'),
     [
       { direction: 'from', address: 'JPMorgan Chase' },
       { direction: 'from', address: '@otp.workday.com' },
@@ -362,6 +362,55 @@ testCase('mergeable filter entry accepts the Gmail Never send it to Spam action'
       addresses: ['jobs@example.com']
     }
   );
+});
+
+testCase('merge parsing rejects implicit AND and extra search operators but preserves explicit OR', () => {
+  ['from:a@example.com from:b@example.com', '(from:a@example.com from:b@example.com)',
+    'from:a@example.com OR from:b@example.com subject:invoice',
+    'from:(a@example.com AND b@example.com)'].forEach(query => {
+    assert.deepStrictEqual(parsePureDirectionalQuery_(query), []);
+    assert.strictEqual(buildMergeableFilterEntry_({
+      criteria: { query }, action: { addLabelIds: ['Label_1'] }
+    }), null);
+  });
+  ['{from:a@example.com from:b@example.com}', 'from:a@example.com OR from:b@example.com'].forEach(query => {
+    assert.strictEqual(parsePureDirectionalQuery_(query).length, 2);
+  });
+});
+
+testCase('dashboard expansion preserves the source filter and its additional criteria', () => {
+  const filter = {
+    id: 'complex', criteria: { from: 'a@example.com OR b@example.com', subject: 'invoice' },
+    action: { addLabelIds: ['Label_1'], removeLabelIds: ['INBOX'] }
+  };
+  const before = JSON.stringify(filter);
+  const summaries = summarizeFiltersForDashboard_(filter, { Label_1: 'Invoices' });
+  assert.strictEqual(summaries.length, 2);
+  assert.strictEqual(JSON.stringify(filter), before);
+  assert(summaries.every(summary => summary.archives && summary.labels[0] === 'Invoices'));
+});
+
+testCase('specifier deduplication preserves names that match Object prototype properties', () => {
+  assert.strictEqual(buildMergedFilterQuery_(['constructor', '__proto__', 'CONSTRUCTOR']), 'constructor OR __proto__');
+});
+
+testCase('one already consolidated filter is not offered as a merge group', () => {
+  const entry = buildMergeableFilterEntry_({
+    id: 'consolidated', criteria: { from: 'a@example.com OR b@example.com' },
+    action: { addLabelIds: ['Label_1'] }
+  });
+  assert.deepStrictEqual(groupMergeableFilterEntries_([entry]), []);
+});
+
+testCase('system labels and extra actions remain ineligible for merging', () => {
+  ['INBOX', 'SPAM', 'TRASH', 'CATEGORY_UPDATES'].forEach(label => {
+    assert.strictEqual(buildMergeableFilterEntry_({
+      criteria: { from: 'a@example.com' }, action: { addLabelIds: [label] }
+    }), null);
+  });
+  assert.strictEqual(buildMergeableFilterEntry_({
+    criteria: { from: 'a@example.com' }, action: { addLabelIds: ['Label_1'], forward: 'elsewhere@example.com' }
+  }), null);
 });
 
 printSummary('helper test suite');

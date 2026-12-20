@@ -83,14 +83,6 @@ function mergeAddressFilterGroupSafely_(direction, labelId, archives, neverSpam,
   return replaceMergeGroupsSafely_(beforeFilters, [target], 'label-merge');
 }
 
-function canSafelyMergeDashboardGroup_(dashboardGroup, direction) {
-  return canSafelyMergeDashboardGroupFromMergeableGroups_(
-    buildMergeableGroups_(listRawFilters_()),
-    dashboardGroup,
-    direction
-  );
-}
-
 function getDashboardMergeEligibility_(dashboardGroup) {
   var groups = buildMergeableGroups_(listRawFilters_());
   return {
@@ -341,7 +333,7 @@ function verifyReplacementFilters_(filters, replacements) {
   var filtersById = filters.reduce(function(map, filter) {
     map[filter.id] = filter;
     return map;
-  }, {});
+  }, Object.create(null));
 
   for (var i = 0; i < replacements.length; i += 1) {
     var replacement = replacements[i];
@@ -373,10 +365,7 @@ function verifyReplacementFilters_(filters, replacements) {
 
 
 function exportFiltersToDrive_() {
-  return exportFiltersToDriveFromFilters_(listRawFilters_(), 'manual');
-}
-
-function exportFiltersToDriveFromFilters_(filters, reason) {
+  var filters = listRawFilters_();
   var labels = Gmail.Users.Labels.list('me').labels || [];
   var labelMap = labels.reduce(function(map, label) {
     map[label.id] = {
@@ -385,11 +374,11 @@ function exportFiltersToDriveFromFilters_(filters, reason) {
       type: label.type
     };
     return map;
-  }, {});
+  }, Object.create(null));
   var exportPayload = {
     version: FILTER_EXPORT_VERSION_,
     exportedAt: new Date().toISOString(),
-    reason: reason || 'manual',
+    reason: 'manual',
     source: 'Better Filters for Gmail',
     filters: filters.map(function(filter) {
       return {
@@ -402,7 +391,7 @@ function exportFiltersToDriveFromFilters_(filters, reason) {
       };
     })
   };
-  var fileName = 'better-filters-gmail-export-' + (reason || 'manual') + '-' + Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyyMMdd-HHmmss') + '.json';
+  var fileName = 'better-filters-gmail-export-manual-' + Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyyMMdd-HHmmss') + '.json';
   var blob = Utilities.newBlob(JSON.stringify(exportPayload, null, 2), 'application/json', fileName);
 
   var file = Drive.Files.create({
@@ -412,12 +401,8 @@ function exportFiltersToDriveFromFilters_(filters, reason) {
     fields: 'id,name,webViewLink'
   });
   return {
-    getName: function() {
-      return file.name;
-    },
-    getUrl: function() {
-      return file.webViewLink || ('https://drive.google.com/open?id=' + file.id);
-    }
+    name: file.name,
+    url: file.webViewLink || ('https://drive.google.com/open?id=' + file.id)
   };
 }
 
@@ -431,7 +416,7 @@ function importFiltersFromJson_(jsonText) {
   var labelByName = existingLabels.reduce(function(map, label) {
     map[label.name] = label;
     return map;
-  }, {});
+  }, Object.create(null));
   var created = 0;
 
   payload.filters.forEach(function(filter) {
@@ -471,10 +456,6 @@ function rewriteImportedActionLabels_(action, labelNames, labelByName) {
   return rewritten;
 }
 
-function isSystemLabelId_(labelId) {
-  return ['INBOX', 'SPAM', 'TRASH', 'UNREAD', 'STARRED', 'IMPORTANT', 'SENT', 'DRAFT', 'CATEGORY_PERSONAL', 'CATEGORY_SOCIAL', 'CATEGORY_PROMOTIONS', 'CATEGORY_UPDATES', 'CATEGORY_FORUMS'].indexOf(labelId) !== -1;
-}
-
 function listUserLabels_() {
   var response = Gmail.Users.Labels.list('me');
   return (response.labels || [])
@@ -497,7 +478,7 @@ function getLabelMap_() {
       color: label.color || null
     };
     return map;
-  }, {});
+  }, Object.create(null));
 }
 
 function getLabelById_(labelId) {

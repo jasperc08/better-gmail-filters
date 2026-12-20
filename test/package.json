@@ -3,6 +3,6 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "test": "node helpers.test.js && node gmail-api-sandbox.test.js"
+    "test": "node helpers.test.js && node gmail-api-sandbox.test.js && node cards.test.js"
   }
 }

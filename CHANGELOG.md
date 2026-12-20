@@ -2,6 +2,15 @@
 
 All notable changes to Better Filters for Gmail will be documented here.
 
+## Unreleased
+
+- Simplified filter creation to one prefilled editable address field and clarified archiving and the 100-message backfill cap.
+- Deduplicated recipient suggestions and clarified the breadth of recipient filters.
+- Removed duplicate helpers, unnecessary dashboard deep copies, and obsolete export adapters.
+- Skip already-consolidated filters during merges and reject ambiguous query forms that could broaden matching.
+- Escape dynamic card text and safely handle label/specifier names matching JavaScript prototype properties.
+- Added regression coverage for merge eligibility, export compatibility, label import, and card structure.
+
 ## [0.1.0] - 2026-06-08
 
 ### Added

@@ -346,12 +346,12 @@ testCase('dashboard merge eligibility only allows exact safe-merge groups', () =
     !group.neverSpam &&
     group.from.includes('sender@example.com')
   );
-  assert.strictEqual(context.canSafelyMergeDashboardGroup_(normalSenderGroup, 'from'), true);
+  assert.strictEqual(context.getDashboardMergeEligibility_(normalSenderGroup).from, true);
   assert.strictEqual(
-    context.canSafelyMergeDashboardGroup_({
+    context.getDashboardMergeEligibility_({
       ...normalSenderGroup,
       from: normalSenderGroup.from.concat('complex@example.com')
-    }, 'from'),
+    }).from,
     false
   );
 });
@@ -386,7 +386,12 @@ testCase('new label creation preserves the requested nested label name', () => {
 
 const exportFile = context.exportFiltersToDrive_();
 testCase('manual export creates a timestamped JSON file in Drive', () => {
-  assert.strictEqual(exportFile.getName(), 'better-filters-gmail-export-manual-20260530-120000.json');
+  assert.strictEqual(exportFile.name, 'better-filters-gmail-export-manual-20260530-120000.json');
+  assert.strictEqual(exportFile.url, 'https://drive.google.com/file/mock-export');
+  const payload = JSON.parse(callsNamed('drive.files.create')[0][2].contents);
+  assert.strictEqual(payload.version, 1);
+  assert.strictEqual(payload.reason, 'manual');
+  assert.strictEqual(payload.filters.length, filterStore.length);
 });
 
 const imported = context.importFiltersFromJson_(JSON.stringify({
@@ -408,6 +413,45 @@ testCase('JSON import creates filters and missing labels without deleting existi
 });
 
 const modifiedCount = context.backfillAddressFilter_('from', 'sender@example.com', 'Label_1');
+testCase('import creates labels whose names match prototype properties', () => {
+  ['constructor', '__proto__'].forEach(name => {
+    const before = callsNamed('labels.create').length;
+    context.importFiltersFromJson_(JSON.stringify({ version: 1, filters: [{
+      criteria: { from: 'prototype-label@example.com' },
+      action: { addLabelIds: ['Label_Old'] }, labelNames: [name]
+    }] }));
+    assert.strictEqual(callsNamed('labels.create').length, before + 1);
+    assert.strictEqual(callsNamed('labels.create').at(-1)[1].name, name);
+    assert.strictEqual(filterStore.at(-1).action.addLabelIds[0], 'Label_New');
+  });
+});
+
+testCase('export retains a usable link when Drive omits webViewLink', () => {
+  const create = context.Drive.Files.create;
+  try {
+    context.Drive.Files.create = resource => ({ id: 'export-id', name: resource.name });
+    assert.strictEqual(context.exportFiltersToDrive_().url, 'https://drive.google.com/open?id=export-id');
+  } finally {
+    context.Drive.Files.create = create;
+  }
+});
+
+testCase('merging an already consolidated mailbox makes no writes or undo changes', () => {
+  const previous = filterStore;
+  const snapshot = JSON.stringify(context.__cache);
+  const writes = calls.filter(([name]) => ['filters.create', 'filters.remove', 'cache.put'].includes(name)).length;
+  try {
+    filterStore = [{ id: 'only', criteria: { from: 'a@example.com OR b@example.com' }, action: { addLabelIds: ['Label_1'] } }];
+    const result = context.mergeAllAddressFiltersSafely_();
+    assert.strictEqual(result.created, 0);
+    assert.strictEqual(result.deleted, 0);
+    assert.strictEqual(JSON.stringify(context.__cache), snapshot);
+    assert.strictEqual(calls.filter(([name]) => ['filters.create', 'filters.remove', 'cache.put'].includes(name)).length, writes);
+  } finally {
+    filterStore = previous;
+  }
+});
+
 testCase('backfill labels and archives each existing matching message', () => {
   assert.strictEqual(modifiedCount, 2);
   const modifyCalls = callsNamed('messages.modify');

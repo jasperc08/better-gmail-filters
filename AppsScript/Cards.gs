@@ -4,13 +4,13 @@ function buildDashboardCard_(e) {
   var card = CardService.newCardBuilder()
     .setHeader(CardService.newCardHeader()
       .setTitle('Better Filters')
-      .setSubtitle(groups.length + ' labels - ' + filters.length + ' matches'));
+      .setSubtitle(groups.length + ' groups - ' + filters.length + ' address matches'));
 
   card.addSection(buildDashboardActionsSection_());
 
   if (!filters.length) {
     card.addSection(CardService.newCardSection()
-      .addWidget(CardService.newTextParagraph().setText('No sender or recipient filters found yet.')));
+      .addWidget(CardService.newTextParagraph().setText('No sender or recipient filters found. Open an email to filter its sender, or choose New filter. Other types of Gmail filters are not shown here.')));
     return card.build();
   }
 
@@ -25,11 +25,11 @@ function buildMessageCard_(e) {
   var addresses = getCurrentMessageAddresses_(e);
   var card = CardService.newCardBuilder()
     .setHeader(CardService.newCardHeader()
-      .setTitle('Filter this conversation')
-      .setSubtitle('Route future mail into a label inbox'));
+      .setTitle('Filter future messages')
+      .setSubtitle('Apply a label and skip the Inbox'));
 
   addSenderPrimarySection_(card, addresses.from);
-  addRecipientSection_(card, 'Recipients', addresses.to.concat(addresses.cc));
+  addRecipientSection_(card, 'Recipients', uniqueAddresses_(addresses.to.concat(addresses.cc)));
 
   card.addSection(CardService.newCardSection()
     .addWidget(CardService.newTextButton()
@@ -55,28 +55,20 @@ function buildCreateFilterCard_(params) {
     .addItem('Sender address', 'from', (params.direction || 'from') === 'from')
     .addItem('Recipient address', 'to', params.direction === 'to'));
 
-  if (params.address) {
-    section.addWidget(CardService.newSelectionInput()
-      .setType(CardService.SelectionInputType.RADIO_BUTTON)
-      .setTitle('Address')
-      .setFieldName('address')
-      .addItem(params.address, params.address, true));
-  }
-
   section.addWidget(CardService.newTextInput()
-    .setTitle(params.address ? 'Or enter a different address' : 'Email address')
+    .setTitle('Email address')
     .setFieldName('manualAddress')
+    .setValue(params.address || '')
     .setHint('name@example.com'));
 
   var labelSelect = CardService.newSelectionInput()
     .setType(CardService.SelectionInputType.DROPDOWN)
-    .setTitle(' ')
+    .setTitle('Existing label')
     .setFieldName('labelId');
   labelSelect.addItem('Use a new label below', '', true);
   labels.forEach(function(label) {
     labelSelect.addItem(label.name, label.id, false);
   });
-  section.addWidget(CardService.newTextParagraph().setText('<b>Existing label</b>'));
   section.addWidget(labelSelect);
 
   section.addWidget(CardService.newTextInput()
@@ -88,7 +80,7 @@ function buildCreateFilterCard_(params) {
     .setType(CardService.SelectionInputType.CHECK_BOX)
     .setTitle('Existing mail')
     .setFieldName('applyExisting')
-    .addItem('Apply to existing matching messages', 'true', false));
+    .addItem('Label and archive up to ' + MAX_BACKFILL_MESSAGES_ + ' matching messages', 'true', false));
 
   section.addWidget(CardService.newSelectionInput()
     .setType(CardService.SelectionInputType.CHECK_BOX)
@@ -101,7 +93,7 @@ function buildCreateFilterCard_(params) {
     .setTextButtonStyle(CardService.TextButtonStyle.FILLED)
     .setOnClickAction(CardService.newAction()
       .setFunctionName('createFilterFromForm')
-      .setParameters(params)));
+      .setParameters({ direction: params.direction || 'from' })));
 
   card.addSection(section);
   return card.build();
@@ -115,7 +107,7 @@ function buildAuthorizationCard_(err) {
 
   var section = CardService.newCardSection()
     .addWidget(CardService.newTextParagraph().setText(
-      'This add-on needs permission to read message metadata, create filters, manage labels, and optionally apply labels to existing mail.'
+      'This add-on reads message metadata, manages filters and labels, and can label and archive existing mail. Drive permission is used to save filter exports when you request them.'
     ));
 
   var authUrl = getAuthorizationUrl_();
@@ -126,7 +118,7 @@ function buildAuthorizationCard_(err) {
   }
 
   if (err && err.message) {
-    section.addWidget(CardService.newTextParagraph().setText(err.message));
+    section.addWidget(CardService.newTextParagraph().setText(escapeHtml_(err.message)));
   }
 
   card.addSection(section);
@@ -155,7 +147,7 @@ function buildDashboardActionsSection_() {
         .setText('Reload')
         .setOnClickAction(CardService.newAction().setFunctionName('refreshDashboard')))
       .addButton(CardService.newTextButton()
-        .setText('New')
+        .setText('New filter')
         .setTextButtonStyle(CardService.TextButtonStyle.FILLED)
         .setOnClickAction(CardService.newAction().setFunctionName('showCreateFilterCard')))
       .addButton(CardService.newTextButton()
@@ -252,19 +244,19 @@ function buildDashboardGroupSection_(group) {
     .setBottomLabel((group.archives ? 'Skips Inbox' : 'Keeps in Inbox') + (group.neverSpam ? ' - Never Spam' : ''))
     .setWrapText(true)
     .setButton(CardService.newTextButton()
-      .setText('View label')
+      .setText('View rules')
       .setOnClickAction(CardService.newAction()
         .setFunctionName('expandDashboardGroup')
         .setParameters({ expandedGroup: group.key }))));
 
-  addDashboardAddressList_(section, 'Senders', group.from, false, group.key, false, false);
-  addDashboardAddressList_(section, 'Recipients', group.to, false, group.key, false, false);
+  addDashboardAddressList_(section, 'Senders', group.from, false);
+  addDashboardAddressList_(section, 'Recipients', group.to, false);
 
   return section;
 }
 
 function buildExpandedGroupCard_(group) {
-  group = withDashboardMergeEligibility_(group);
+  var eligibility = getDashboardMergeEligibility_(group);
   var card = CardService.newCardBuilder()
     .setHeader(CardService.newCardHeader()
       .setTitle(group.label)
@@ -272,14 +264,16 @@ function buildExpandedGroupCard_(group) {
   var section = CardService.newCardSection();
 
   section.addWidget(CardService.newTextParagraph().setText(buildLabelChipHtml_(group)));
-  addDashboardAddressList_(section, 'Senders', group.from, true, group.key, true, group.canMergeFrom);
-  addDashboardAddressList_(section, 'Recipients', group.to, true, group.key, true, group.canMergeTo);
+  addDashboardAddressList_(section, 'Senders', group.from, true,
+    eligibility.from ? { groupKey: group.key, direction: 'from' } : null);
+  addDashboardAddressList_(section, 'Recipients', group.to, true,
+    eligibility.to ? { groupKey: group.key, direction: 'to' } : null);
 
   card.addSection(section);
   return card.build();
 }
 
-function addDashboardAddressList_(section, title, addresses, expanded, groupKey, showMergeAction, canMerge) {
+function addDashboardAddressList_(section, title, addresses, expanded, mergeParams) {
   if (!addresses.length) {
     return;
   }
@@ -287,29 +281,17 @@ function addDashboardAddressList_(section, title, addresses, expanded, groupKey,
   var visibleAddresses = expanded ? addresses : addresses.slice(Math.max(addresses.length - 3, 0));
   section.addWidget(CardService.newDecoratedText()
     .setTopLabel(title)
-    .setText(visibleAddresses.join('\n'))
+    .setText(visibleAddresses.map(escapeHtml_).join('\n'))
     .setBottomLabel(addresses.length + ' total')
     .setWrapText(true));
 
-  if (!expanded && addresses.length > 3) {
-    return;
-  }
-
-  var direction = title === 'Recipients' ? 'to' : 'from';
-  if (showMergeAction && canMerge && addresses.length > 1) {
+  if (mergeParams && addresses.length > 1) {
     section.addWidget(CardService.newTextButton()
-      .setText(direction === 'to' ? 'Merge recipients' : 'Merge senders')
+      .setText(mergeParams.direction === 'to' ? 'Merge recipients' : 'Merge senders')
       .setOnClickAction(CardService.newAction()
         .setFunctionName('createMergedDashboardFilter')
-        .setParameters({ groupKey: groupKey, direction: direction })));
+        .setParameters(mergeParams)));
   }
-}
-
-function withDashboardMergeEligibility_(group) {
-  var eligibility = getDashboardMergeEligibility_(group);
-  group.canMergeFrom = eligibility.from;
-  group.canMergeTo = eligibility.to;
-  return group;
 }
 
 function addSenderPrimarySection_(card, addresses) {
@@ -320,7 +302,7 @@ function addSenderPrimarySection_(card, addresses) {
   var section = CardService.newCardSection().setHeader('Sender');
   addresses.forEach(function(address, index) {
     section.addWidget(CardService.newDecoratedText()
-      .setText(address)
+      .setText(escapeHtml_(address))
       .setBottomLabel(index === 0 ? 'Most common filter action' : '')
       .setButton(CardService.newTextButton()
         .setText('Filter sender')
@@ -338,9 +320,12 @@ function addRecipientSection_(card, title, addresses) {
   }
 
   var section = CardService.newCardSection().setHeader(title);
+  section.addWidget(CardService.newTextParagraph().setText(
+    'Recipient rules match future mail sent to that address, regardless of sender. Choosing your own address can archive mail from many senders.'
+  ));
   addresses.forEach(function(address) {
     section.addWidget(CardService.newDecoratedText()
-      .setText(address)
+      .setText(escapeHtml_(address))
       .setButton(CardService.newTextButton()
         .setText('Filter')
         .setOnClickAction(CardService.newAction()
