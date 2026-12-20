@@ -2,7 +2,7 @@
 
 All notable changes to Better Filters for Gmail will be documented here.
 
-## 0.2.0 (in development)
+## [0.2.0]
 
 - Added Tools → Preferences with per-user defaults for direction, Inbox, existing mail and Spam. Each new rule can override all four choices.
 - Cache display labels per user for five minutes. Reload bypasses the cache, and saving still validates against Gmail.
@@ -14,8 +14,6 @@ All notable changes to Better Filters for Gmail will be documented here.
 - Serialize merge, undo and import per account. Verify restored rules before removing replacements.
 - Validate version 1 imports before writing, skip exact matches and report interrupted imports.
 - Keep success notifications when reloading the dashboard fails.
-
-
 - Simplified filter creation to one prefilled editable address field and clarified archiving and the 100-message backfill cap.
 - Deduplicated recipient suggestions and clarified the breadth of recipient filters.
 - Removed duplicate helpers, unnecessary dashboard deep copies, and obsolete export adapters.
