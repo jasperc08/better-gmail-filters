@@ -288,6 +288,9 @@ function restoreLastMerge_() {
       removed += 1;
     }
   });
+  if (removed && !verifySourceFiltersRemoved_(listRawFilters_(), snapshot.createdFilterIds).ok) {
+    throw new Error('Original filters restored. Some merged filters remain. Retry undo.');
+  }
   cache.remove(MERGE_SNAPSHOT_CACHE_KEY_);
 
   return {

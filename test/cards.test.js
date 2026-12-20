@@ -99,13 +99,13 @@ function mailboxTest(name, run) {
       },
       Settings: { Filters: {
         list() { calls.push('filters'); return { filter: filters }; },
-        create(body) { calls.push('save'); filters.push({ ...body, id: 'saved' }); }
+        create(body) { calls.push('save'); filters.push({ ...body, id: 'saved' }); return filters.at(-1); }
       } }
     } };
     function submit(fields) {
       const formInputs = {};
-      for (const [key, value] of Object.entries({ manualAddress: 'a@example.com', ...fields })) {
-        formInputs[key] = { stringInputs: { value: [value] } };
+      for (const [key, value] of Object.entries({ direction: 'from', inbox: 'skip', manualAddress: 'a@example.com', ...fields })) {
+        if (value !== undefined) formInputs[key] = { stringInputs: { value: [value] } };
       }
       return context.createFilterFromForm({ commonEventObject: { formInputs } });
     }
@@ -190,6 +190,72 @@ mailboxTest('unavailable preference storage leaves creation usable and reports f
   context.PropertiesService = { getUserProperties() { throw Error('unavailable'); } };
   assert.strictEqual(selected(context.buildCreateFilterCard_({}), 'neverSpam'), undefined);
   assert.match(save({ direction: 'to', inbox: 'keep' }).setNotification.setText, /Could not save/);
+  delete context.PropertiesService;
+});
+
+mailboxTest('missing or malformed choices cannot silently archive mail or create a label', ({ submit, calls }) => {
+  for (const fields of [{ inbox: undefined }, { direction: undefined }, { direction: 'cc' }, { inbox: 'unknown' }]) {
+    assert.match(submit({ newLabelName: 'Orders', ...fields }).setNotification.setText, /Reopen/);
+  }
+  assert.deepStrictEqual(calls, []);
+});
+
+mailboxTest('unconfirmed creation never starts backfill or retries a possibly completed write', ({ submit }) => {
+  let attempts = 0, searches = 0;
+  context.Gmail.Users.Messages = { list() { searches++; return {}; } };
+  context.Gmail.Users.Settings.Filters.create = () => {
+    if (++attempts === 1) throw Error('timeout');
+    return {};
+  };
+  const fields = { labelId: 'Label_1', applyExisting: 'true' };
+  assert.match(submit(fields).setNotification.setText, /Check Gmail filters/);
+  assert.match(submit({ ...fields, newLabelName: 'Orders' }).setNotification.setText, /new label was created/);
+  assert.strictEqual(attempts, 2);
+  assert.strictEqual(searches, 0);
+});
+
+mailboxTest('batch timeout preserves filter success and reports uncertain message status', ({ submit, filters }) => {
+  context.Gmail.Users.Messages = {
+    list() { return { messages: [{ id: 'old' }] }; },
+    batchModify() { throw Error('timeout'); }
+  };
+  const result = submit({ labelId: 'Label_1', applyExisting: 'true', neverSpam: 'true' });
+  assert.match(result.setNotification.setText, /Filter created.*Could not confirm/);
+  assert.strictEqual(filters.length, 1);
+});
+
+mailboxTest('all 16 saved combinations round trip through the rendered form and Gmail writes', ({ submit, filters }) => {
+  let saved, batch, query;
+  context.PropertiesService = { getUserProperties: () => ({
+    getProperty: () => saved, setProperty(key, value) { saved = value; }
+  }) };
+  context.Gmail.Users.Messages = {
+    list(user, options) { query = options.q; return { messages: [{ id: 'old' }] }; },
+    batchModify(body) { batch = body; }
+  };
+  for (let mask = 0; mask < 16; mask++) {
+    const direction = mask & 1 ? 'from' : 'to';
+    const inbox = mask & 2 ? 'skip' : 'keep';
+    const prefs = { direction, inbox };
+    if (mask & 4) prefs.applyExisting = 'true';
+    if (mask & 8) prefs.neverSpam = 'true';
+    save(prefs);
+    const card = context.buildCreateFilterCard_({});
+    const fields = {};
+    for (const key of ['direction', 'inbox', 'applyExisting', 'neverSpam']) {
+      fields[key] = selected(card, key);
+      assert.strictEqual(fields[key], prefs[key]);
+    }
+    query = batch = undefined;
+    submit({ ...fields, labelId: 'Label_1' });
+    const rule = filters.at(-1);
+    assert.strictEqual(rule.criteria[direction], 'a@example.com');
+    assert.deepStrictEqual([...(rule.action.removeLabelIds || [])],
+      [...(mask & 2 ? ['INBOX'] : []), ...(mask & 8 ? ['SPAM'] : [])]);
+    assert.strictEqual(query, mask & 4 ? direction + ':a@example.com' : undefined);
+    assert.strictEqual(Boolean(batch), Boolean(mask & 4));
+    if (batch) assert.deepStrictEqual([...(batch.removeLabelIds || [])], mask & 2 ? ['INBOX'] : []);
+  }
   delete context.PropertiesService;
 });
 

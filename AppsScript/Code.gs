@@ -27,9 +27,13 @@ function showPreferencesCard() {
     .build();
 }
 
+function validFilterChoices_(form) {
+  return ['from', 'to'].includes(form.direction) && ['skip', 'keep'].includes(form.inbox);
+}
+
 function saveFilterPreferences(e) {
   var form = getFormInputs_(e);
-  if (!['from', 'to'].includes(form.direction) || !['skip', 'keep'].includes(form.inbox)) {
+  if (!validFilterChoices_(form)) {
     return buildErrorResponse_('Choose a match type and Inbox setting.');
   }
   try {
@@ -51,6 +55,9 @@ function showCreateFilterCard(e) {
 
 function createFilterFromForm(e) {
   var form = getFormInputs_(e);
+  if (!validFilterChoices_(form)) {
+    return buildErrorResponse_('Reopen the filter form and check the match and Inbox choices.');
+  }
   var params = getActionParams_(e);
   var payload = normalizeFilterRequest_(form, params);
 
@@ -62,23 +69,37 @@ function createFilterFromForm(e) {
     return buildErrorResponse_('Choose an existing label or enter a new label name.');
   }
 
-  var labelMap = payload.newLabelName ? null : getLabelMap_();
-  var label = payload.newLabelName
-    ? createUserLabel_(payload.newLabelName)
-    : labelMap[payload.existingLabelId];
+  var labelMap;
+  var label;
+  try {
+    if (payload.newLabelName) {
+      label = createUserLabel_(payload.newLabelName);
+    } else {
+      labelMap = getLabelMap_();
+      label = labelMap[payload.existingLabelId];
+    }
+  } catch (err) {
+    return buildErrorResponse_('Could not confirm the label. Reload labels before retrying. No filter was submitted.');
+  }
 
   if (!label || !label.id || (!payload.newLabelName && label.type !== 'user')) {
     return buildErrorResponse_('That label could not be found. Reload filters and try again.');
   }
 
-  createAddressFilter_(payload.direction, payload.address, label.id, payload.neverSpam, payload.archives);
+  try {
+    var created = createAddressFilter_(payload.direction, payload.address, label.id, payload.neverSpam, payload.archives);
+    if (!created || !created.id) throw new Error('Missing filter ID');
+  } catch (err) {
+    return buildErrorResponse_('Could not confirm the filter. Check Gmail filters before retrying. Existing mail was left alone.' +
+      (payload.newLabelName ? ' The new label was created.' : ''));
+  }
   var backfillCount = 0;
   var backfillError = '';
   if (payload.applyExisting) {
     try {
       backfillCount = backfillAddressFilter_(payload.direction, payload.address, label.id, payload.archives);
     } catch (err) {
-      backfillError = err.message;
+      backfillError = err.message || 'Check the label in Gmail.';
     }
   }
 
@@ -237,7 +258,7 @@ function withAuthorization_(builderName, e) {
 function buildCreateFilterSuccessMessage_(address, backfillCount, backfillError) {
   var message = 'Filter created for ' + address;
   if (backfillError) {
-    return message + ', but existing mail could not be updated: ' + backfillError;
+    return message + '. Could not confirm the update to existing mail. ' + backfillError;
   }
   return message + (backfillCount ? '; updated ' + backfillCount + ' existing messages.' : '.');
 }

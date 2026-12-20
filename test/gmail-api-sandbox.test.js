@@ -461,7 +461,7 @@ testCase('backfill labels and archives each existing matching message', () => {
 testCase('filter creation message reports backfill failure without hiding created filter success', () => {
   assert.strictEqual(
     context.buildCreateFilterSuccessMessage_('sender@example.com', 0, 'Gmail timed out'),
-    'Filter created for sender@example.com, but existing mail could not be updated: Gmail timed out'
+    'Filter created for sender@example.com. Could not confirm the update to existing mail. Gmail timed out'
   );
 });
 
@@ -691,6 +691,52 @@ simulate('retry after partial import skips matching rules', [], () => {
   assert.strictEqual(context.importFiltersFromJson_(json), 1);
   assert.strictEqual(context.importFiltersFromJson_(json), 0);
   assert.strictEqual(filterStore.length, 2);
+});
+
+simulate('undo keeps the snapshot if Gmail silently retains a replacement', sources, () => {
+  context.mergeAllAddressFiltersSafely_();
+  const remove = api.remove;
+  api.remove = () => {};
+  assert.throws(() => context.undoLastMerge_(), /Retry undo/);
+  assert(context.__cache[context.MERGE_SNAPSHOT_CACHE_KEY_]);
+  api.remove = remove;
+  context.undoLastMerge_();
+  assert.deepStrictEqual(filterStore.map(context.filterKey_).sort(), sources.map(context.filterKey_).sort());
+  assert(!context.__cache[context.MERGE_SNAPSHOT_CACHE_KEY_]);
+});
+
+simulate('ambiguous direct address expressions stay untouched during bulk merge', [
+  ...sources.slice(0,2),
+  ...['{a@example.com b@example.com}', 'a@example.com or b@example.com',
+    'sender@example.com -subject:invoice', 'Alice AND Bob'].map((from, i) => ({
+    id: 'complex-' + i, criteria: { from }, action: { addLabelIds: ['Label_1'] }
+  }))
+], () => {
+  const before = filterStore.slice(2);
+  assert.strictEqual(context.mergeAllAddressFiltersSafely_().deleted, 2);
+  assert.deepStrictEqual(filterStore.filter(f => f.id.startsWith('complex-')), before);
+});
+
+simulate('failed replacement verification leaves all originals intact', sources, () => {
+  const create = api.create;
+  api.create = (body, user) => create({ ...body, action: { addLabelIds: ['Label_wrong'] } }, user);
+  assert.throws(() => context.mergeAllAddressFiltersSafely_(), /does not cover/);
+  assert.deepStrictEqual(filterStore, sources);
+});
+
+simulate('failed rollback retains replacement coverage when a source cannot be restored', sources, () => {
+  const remove = api.remove, create = api.create;
+  api.remove = (user, id) => {
+    if (id === 'b') throw Error('timeout');
+    remove(user, id);
+  };
+  api.create = (body, user) => {
+    if (body.criteria.from === 'a@example.com') throw Error('quota');
+    return create(body, user);
+  };
+  assert.throws(() => context.mergeAllAddressFiltersSafely_(), /Recovery incomplete/);
+  assert(filterStore.some(f => f.criteria.from === 'a@example.com OR b@example.com'));
+  assert(filterStore.some(f => f.id === 'b'));
 });
 
 printSummary('gmail api sandbox suite');

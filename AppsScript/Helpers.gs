@@ -418,6 +418,16 @@ function buildMergeableFilterEntry_(filter) {
     return null;
   }
 
+  // Display parsing can strip grouping and change the meaning of a complex rule.
+  // Only consolidate plain address fields and unambiguous uppercase OR lists.
+  var field = criteria.from || criteria.to || '';
+  if (/[(){}:"\\]|(?:^|\s)-/i.test(field) || /(?:^|\s)(?:AND|NOT)(?:\s|$)/i.test(field)) {
+    return null;
+  }
+  var expression = field || criteria.query || '';
+  if (expression.split(/\s+/).some(function(term) {
+    return term.toUpperCase() === 'OR' && term !== 'OR';
+  })) return null;
   var matches = [];
   if (criteria.from) {
     matches = parseCriterionSpecifiers_(criteria.from, 'from');
