@@ -83,7 +83,7 @@ function addFilterOptions_(section, options) {
     .setType(CardService.SelectionInputType.CHECK_BOX)
     .setTitle('Existing mail')
     .setFieldName('applyExisting')
-    .addItem('Include up to ' + MAX_BACKFILL_MESSAGES_ + ' matches', 'true', options.applyExisting));
+    .addItem('Apply change to ' + MAX_BACKFILL_MESSAGES_ + ' matches.', 'true', options.applyExisting));
   section.addWidget(CardService.newSelectionInput()
     .setType(CardService.SelectionInputType.CHECK_BOX)
     .setTitle('Future mail')
