@@ -17,3 +17,4 @@ var MERGE_SNAPSHOT_CACHE_SECONDS_ = 21600;
 var LABEL_CACHE_KEY_ = 'display-labels-v1';
 var LABEL_CACHE_SECONDS_ = 300;
 var DASHBOARD_PAGE_SIZE_ = 15;
+var FILTER_DEFAULTS_KEY_ = 'filter-defaults-v1';

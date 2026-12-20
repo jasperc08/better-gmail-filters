@@ -9,7 +9,7 @@ function buildDashboardCard_(labelMap, requestedPage, focusGroup, forceRefresh) 
     });
     if (focusGroup) {
       var index = groups.findIndex(function(group) {
-        return group.labelId === focusGroup.labelId && group.archives && group.neverSpam === focusGroup.neverSpam;
+        return group.labelId === focusGroup.labelId && group.archives === focusGroup.archives && group.neverSpam === focusGroup.neverSpam;
       });
       if (index >= 0) page = Math.floor(index / DASHBOARD_PAGE_SIZE_);
     }
@@ -52,7 +52,7 @@ function buildMessageCard_(e) {
   var card = CardService.newCardBuilder()
     .setHeader(CardService.newCardHeader()
       .setTitle('Filter future messages')
-      .setSubtitle('Apply a label and skip the Inbox'));
+      .setSubtitle('Choose a sender or recipient'));
 
   addSenderPrimarySection_(card, addresses.from);
   addRecipientSection_(card, 'Recipients', uniqueAddresses_(addresses.to.concat(addresses.cc)));
@@ -65,21 +65,62 @@ function buildMessageCard_(e) {
   return card.build();
 }
 
+function matchInput_(direction) {
+  return CardService.newSelectionInput()
+    .setType(CardService.SelectionInputType.RADIO_BUTTON)
+    .setTitle('Match')
+    .setFieldName('direction')
+    .addItem('Sender address', 'from', direction !== 'to')
+    .addItem('Recipient address', 'to', direction === 'to');
+}
+
+function addFilterOptions_(section, options) {
+  section.addWidget(CardService.newSelectionInput()
+    .setType(CardService.SelectionInputType.RADIO_BUTTON)
+    .setTitle('Inbox')
+    .setFieldName('inbox')
+    .addItem('Skip Inbox (archive)', 'skip', options.archives)
+    .addItem('Keep in Inbox', 'keep', !options.archives));
+  section.addWidget(CardService.newSelectionInput()
+    .setType(CardService.SelectionInputType.CHECK_BOX)
+    .setTitle('Existing mail')
+    .setFieldName('applyExisting')
+    .addItem('Apply label and Inbox choice to up to ' + MAX_BACKFILL_MESSAGES_ + ' existing matches', 'true', options.applyExisting));
+  section.addWidget(CardService.newSelectionInput()
+    .setType(CardService.SelectionInputType.CHECK_BOX)
+    .setTitle('Future mail')
+    .setFieldName('neverSpam')
+    .addItem('Never send matching mail to Spam', 'true', options.neverSpam));
+}
+
+function buildPreferencesCard_() {
+  var options = readFilterDefaults_();
+  var section = CardService.newCardSection()
+    .addWidget(CardService.newTextParagraph().setText(
+      'Choose starting settings for new filters. Selecting a sender or recipient in a message overrides the match type. Existing filters stay as they are.'
+    ))
+    .addWidget(matchInput_(options.direction));
+  addFilterOptions_(section, options);
+  section.addWidget(CardService.newTextButton()
+    .setText('Save preferences')
+    .setTextButtonStyle(CardService.TextButtonStyle.FILLED)
+    .setOnClickAction(CardService.newAction().setFunctionName('saveFilterPreferences')));
+  return CardService.newCardBuilder()
+    .setHeader(CardService.newCardHeader().setTitle('Preferences').setSubtitle('Your filter defaults'))
+    .addSection(section).build();
+}
+
 function buildCreateFilterCard_(params) {
   params = params || {};
   var labels = listUserLabels_(true);
   var card = CardService.newCardBuilder()
     .setHeader(CardService.newCardHeader()
       .setTitle('Create filter')
-      .setSubtitle('Label and archive matching mail'));
+      .setSubtitle('Changes here apply to this filter only'));
 
-  var section = CardService.newCardSection();
-  section.addWidget(CardService.newSelectionInput()
-    .setType(CardService.SelectionInputType.RADIO_BUTTON)
-    .setTitle('Match')
-    .setFieldName('direction')
-    .addItem('Sender address', 'from', (params.direction || 'from') === 'from')
-    .addItem('Recipient address', 'to', params.direction === 'to'));
+  var options = readFilterDefaults_();
+  var direction = params.direction || options.direction;
+  var section = CardService.newCardSection().addWidget(matchInput_(direction));
 
   section.addWidget(CardService.newTextInput()
     .setTitle('Email address')
@@ -102,24 +143,14 @@ function buildCreateFilterCard_(params) {
     .setFieldName('newLabelName')
     .setHint('New label name'));
 
-  section.addWidget(CardService.newSelectionInput()
-    .setType(CardService.SelectionInputType.CHECK_BOX)
-    .setTitle('Existing mail')
-    .setFieldName('applyExisting')
-    .addItem('Label and archive up to ' + MAX_BACKFILL_MESSAGES_ + ' matching messages', 'true', false));
-
-  section.addWidget(CardService.newSelectionInput()
-    .setType(CardService.SelectionInputType.CHECK_BOX)
-    .setTitle('Spam')
-    .setFieldName('neverSpam')
-    .addItem('Never send matching mail to Spam', 'true', false));
+  addFilterOptions_(section, options);
 
   section.addWidget(CardService.newTextButton()
     .setText('Create filter')
     .setTextButtonStyle(CardService.TextButtonStyle.FILLED)
     .setOnClickAction(CardService.newAction()
       .setFunctionName('createFilterFromForm')
-      .setParameters({ direction: params.direction || 'from' })));
+      .setParameters({ direction: direction })));
 
   card.addSection(section);
   return card.build();
@@ -185,7 +216,12 @@ function buildToolsCard_() {
   var card = CardService.newCardBuilder()
     .setHeader(CardService.newCardHeader()
       .setTitle('Tools')
-      .setSubtitle('Export, import, and safely merge filters'));
+      .setSubtitle('Preferences and filter management'));
+
+  card.addSection(CardService.newCardSection()
+    .addWidget(CardService.newTextButton()
+      .setText('Preferences')
+      .setOnClickAction(CardService.newAction().setFunctionName('showPreferencesCard'))));
 
   card.addSection(CardService.newCardSection()
     .addWidget(CardService.newDecoratedText()

@@ -14,12 +14,20 @@ Better Filters for Gmail is a Google Workspace Gmail add-on built with Apps Scri
 - Use Gmail label colors as visual accents in the dashboard when available.
 - Open an email and create filters from the sender or recipient addresses.
 - Choose an existing Gmail label or create a new label during filter setup.
-- Create filters that apply a label and skip the main Inbox, with an optional "Never send it to Spam" action.
+- Apply a label, choose whether to skip the Inbox, and optionally bypass Spam for future matches.
 - Optionally apply a new filter to up to 100 existing matching messages.
 - Export Gmail filters to a JSON file in Google Drive.
 - Import version 1 JSON exports, creating missing user labels by name and skipping exact matches. Unsupported entries, including removal of unmapped user labels, stop validation before writes. A Gmail error can leave completed changes in place. Retry with the same file to skip exact matches.
 - Replace a label group's simple sender or recipient filters with one verified merged filter that preserves its Spam behavior.
 - Safely merge simple address filters in bulk after confirmation, with temporary undo snapshots and verification.
+
+## Personal defaults
+
+Open **Tools → Preferences**, choose the match type, Inbox behavior, existing-mail option and Spam option, then select **Save preferences**. Until saved, filters start with Sender and Skip Inbox selected and both optional actions off. The add-on stores these four choices in Apps Script User Properties for your account.
+
+New and Custom filter use your saved direction. Selecting a sender or recipient on a message starts with that direction. Change any option before creating a rule. These edits apply only to that rule. Saving preferences never edits existing filters.
+
+With existing mail selected, Skip Inbox archives up to 100 matches. Keep in Inbox adds the label without moving messages, including those already archived. Never send to Spam applies only to future mail.
 
 ## Project Files
 
@@ -81,7 +89,7 @@ Use a non-primary Gmail account or a dedicated test account.
 4. Open a test email and create a sender filter.
 5. Create a recipient filter with a new label.
 6. Confirm new filters are added without deleting existing filters.
-7. Test optional backfill with zero, one and over 100 disposable matches. Verify only the first 100 receive the label and skip Inbox.
+7. Test optional backfill with zero, one and over 100 disposable matches. Verify the cap and both Inbox choices. Save defaults, override them on one filter, then reopen the form to check the defaults.
 8. Open `Tools`, export filters, and confirm a JSON file appears in Drive.
 9. Import that JSON in a test account and confirm filters are recreated. Repeat and verify no duplicate rules appear.
 10. Use `Merge senders` or `Merge recipients` from a label detail card and confirm the covered source filters are removed.

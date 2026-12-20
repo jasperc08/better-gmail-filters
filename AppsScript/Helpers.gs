@@ -544,21 +544,22 @@ function uniqueStrings_(values) {
   return unique;
 }
 
-function normalizeFilterRequest_(form, params) {
-  var direction = form.direction || params.direction || 'from';
-  var selectedAddress = form.address || params.address || '';
-  var manualAddress = form.manualAddress || '';
-  var existingLabelId = form.labelId || '';
-  var newLabelName = String(form.newLabelName || '').trim();
-
+// Unchecked boxes are absent from the event. Never reapply saved defaults on submit.
+function filterOptions_(form, fallbackDirection) {
   return {
-    direction: direction === 'to' ? 'to' : 'from',
-    address: String(manualAddress || selectedAddress).trim().toLowerCase(),
-    existingLabelId: existingLabelId,
-    newLabelName: newLabelName,
+    direction: (form.direction || fallbackDirection) === 'to' ? 'to' : 'from',
+    archives: form.inbox !== 'keep',
     applyExisting: form.applyExisting === 'true',
     neverSpam: form.neverSpam === 'true'
   };
+}
+
+function normalizeFilterRequest_(form, params) {
+  var request = filterOptions_(form, params.direction);
+  request.address = String(form.manualAddress || form.address || params.address || '').trim().toLowerCase();
+  request.existingLabelId = form.labelId || '';
+  request.newLabelName = String(form.newLabelName || '').trim();
+  return request;
 }
 
 if (typeof module !== 'undefined') {

@@ -6,6 +6,43 @@ function onGmailMessageOpen(e) {
   return withAuthorization_('buildMessageCard_', e);
 }
 
+function readFilterDefaults_() {
+  var saved = {};
+  try {
+    saved = JSON.parse(PropertiesService.getUserProperties().getProperty(FILTER_DEFAULTS_KEY_)) || {};
+  } catch (err) {
+    // Keep the form usable if preferences are temporarily unavailable.
+  }
+  return {
+    direction: saved.direction === 'to' ? 'to' : 'from',
+    archives: saved.archives !== false,
+    applyExisting: saved.applyExisting === true,
+    neverSpam: saved.neverSpam === true
+  };
+}
+
+function showPreferencesCard() {
+  return CardService.newActionResponseBuilder()
+    .setNavigation(CardService.newNavigation().pushCard(buildPreferencesCard_()))
+    .build();
+}
+
+function saveFilterPreferences(e) {
+  var form = getFormInputs_(e);
+  if (!['from', 'to'].includes(form.direction) || !['skip', 'keep'].includes(form.inbox)) {
+    return buildErrorResponse_('Choose a match type and Inbox setting.');
+  }
+  try {
+    PropertiesService.getUserProperties().setProperty(FILTER_DEFAULTS_KEY_, JSON.stringify(filterOptions_(form)));
+  } catch (err) {
+    return buildErrorResponse_('Could not save preferences. Please try again.');
+  }
+  return CardService.newActionResponseBuilder()
+    .setNotification(CardService.newNotification().setText('Preferences saved for new filters.'))
+    .setNavigation(CardService.newNavigation().popCard())
+    .build();
+}
+
 function showCreateFilterCard(e) {
   return CardService.newActionResponseBuilder()
     .setNavigation(CardService.newNavigation().pushCard(buildCreateFilterCard_(getActionParams_(e))))
@@ -34,19 +71,19 @@ function createFilterFromForm(e) {
     return buildErrorResponse_('That label could not be found. Reload filters and try again.');
   }
 
-  createAddressFilter_(payload.direction, payload.address, label.id, payload.neverSpam);
+  createAddressFilter_(payload.direction, payload.address, label.id, payload.neverSpam, payload.archives);
   var backfillCount = 0;
   var backfillError = '';
   if (payload.applyExisting) {
     try {
-      backfillCount = backfillAddressFilter_(payload.direction, payload.address, label.id);
+      backfillCount = backfillAddressFilter_(payload.direction, payload.address, label.id, payload.archives);
     } catch (err) {
       backfillError = err.message;
     }
   }
 
   return dashboardAfterChange_(buildCreateFilterSuccessMessage_(payload.address, backfillCount, backfillError), labelMap, {
-    labelId: label.id, neverSpam: payload.neverSpam
+    labelId: label.id, archives: payload.archives, neverSpam: payload.neverSpam
   });
 }
 

@@ -84,6 +84,7 @@ testCase('filter form normalization prefers manual input and preserves backfill 
       address: 'manual@example.com',
       existingLabelId: 'Label_2',
       newLabelName: '',
+      archives: true,
       applyExisting: true,
       neverSpam: false
     }

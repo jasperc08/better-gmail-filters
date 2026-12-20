@@ -11,7 +11,7 @@ function recordingWidget(type) {
     get(target, method) {
       if (typeof method !== 'string' || Object.hasOwn(target, method)) return target[method];
       if (method === 'build') return () => target;
-      if (method === 'popToRoot') return () => proxy;
+      if (method === 'popToRoot' || method === 'popCard') return () => proxy;
       if (['updateCard', 'pushCard'].includes(method)) return value => { target.children.push([value]); return proxy; };
       if (method.startsWith('set')) return value => { target[method] = value; return proxy; };
       if (method.startsWith('add')) return (...values) => { target.children.push(values); return proxy; };
@@ -32,7 +32,7 @@ const context = {
   getAuthorizationUrl_: () => ''
 };
 vm.createContext(context);
-['Constants.gs', 'Helpers.gs', 'Cards.gs'].forEach(file => {
+['Constants.gs', 'Helpers.gs', 'Cards.gs', 'Code.gs'].forEach(file => {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../AppsScript', file), 'utf8'), context);
 });
 function nodes(value) {
@@ -48,7 +48,7 @@ testCase('create form uses one prefilled editable address and no stale address p
   assert(!all.some(node => node.setFieldName === 'address'));
   const action = all.find(node => node.setFunctionName === 'createFilterFromForm');
   assert.strictEqual(action.setParameters.address, undefined);
-  assert(all.some(node => node.children?.some(item => item[0] === 'Label and archive up to 100 matching messages')));
+  assert(all.some(node => node.children?.some(item => item[0] === 'Apply label and Inbox choice to up to 100 existing matches')));
 });
 
 testCase('message card deduplicates recipients across To and Cc', () => {
@@ -71,7 +71,7 @@ testCase('authorization errors are displayed as escaped text', () => {
   assert(all.some(node => node.setText === '&lt;b&gt;failure&lt;/b&gt;'));
 });
 
-['Utils.gs', 'GmailApi.gs', 'Code.gs'].forEach(file => {
+['Utils.gs', 'GmailApi.gs'].forEach(file => {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../AppsScript', file), 'utf8'), context);
 });
 
@@ -112,6 +112,86 @@ function mailboxTest(name, run) {
     run({ calls, filters, labels, submit, cache });
   });
 }
+
+function selected(card, field) {
+  const input = nodes(card).find(node => node.setFieldName === field);
+  return input.children.find(item => item[2])?.[1];
+}
+
+function save(fields) {
+  const formInputs = Object.fromEntries(Object.entries(fields).map(([key, value]) =>
+    [key, { stringInputs: { value: [value] } }]));
+  return context.saveFilterPreferences({ commonEventObject: { formInputs } });
+}
+
+mailboxTest('preferences persist per account and message actions override the default direction', () => {
+  const accounts = [{}, {}];
+  let account = 0;
+  context.PropertiesService = { getUserProperties: () => ({
+    getProperty: key => accounts[account][key],
+    setProperty(key, value) { accounts[account][key] = value; }
+  }) };
+  assert(nodes(context.buildToolsCard_()).some(n => n.setFunctionName === 'showPreferencesCard'));
+  assert.match(save({ direction: 'to', inbox: 'keep', applyExisting: 'true', neverSpam: 'true' }).setNotification.setText, /saved/);
+  for (const card of [context.showPreferencesCard(), context.buildCreateFilterCard_({})]) {
+    assert.strictEqual(selected(card, 'direction'), 'to');
+    assert.strictEqual(selected(card, 'inbox'), 'keep');
+    assert.strictEqual(selected(card, 'applyExisting'), 'true');
+    assert.strictEqual(selected(card, 'neverSpam'), 'true');
+  }
+  assert.strictEqual(selected(context.buildCreateFilterCard_({ direction: 'from' }), 'direction'), 'from');
+  account = 1;
+  const fresh = context.buildCreateFilterCard_({});
+  assert.strictEqual(selected(fresh, 'direction'), 'from');
+  assert.strictEqual(selected(fresh, 'inbox'), 'skip');
+  assert.strictEqual(selected(fresh, 'applyExisting'), undefined);
+  assert.strictEqual(selected(fresh, 'neverSpam'), undefined);
+  assert.strictEqual(selected(context.buildCreateFilterCard_({ direction: 'to' }), 'direction'), 'to');
+  account = 0;
+  save({ direction: 'from', inbox: 'skip' });
+  assert.strictEqual(selected(context.showPreferencesCard(), 'neverSpam'), undefined);
+  assert.strictEqual(selected(context.showPreferencesCard(), 'applyExisting'), undefined);
+});
+
+mailboxTest('one-off overrides clear preselected actions without changing the next filter', ({ submit, filters }) => {
+  let saved;
+  context.PropertiesService = { getUserProperties: () => ({
+    getProperty: () => saved, setProperty(key, value) { saved = value; }
+  }) };
+  save({ direction: 'from', inbox: 'skip', applyExisting: 'true', neverSpam: 'true' });
+  const original = saved;
+  let searches = 0;
+  context.Gmail.Users.Messages = { list() { searches++; return {}; } };
+  submit({ direction: 'to', labelId: 'Label_1', inbox: 'keep' });
+  assert.strictEqual(filters[0].criteria.to, 'a@example.com');
+  assert.strictEqual(filters[0].action.removeLabelIds, undefined);
+  assert.strictEqual(searches, 0);
+  assert.strictEqual(saved, original);
+  const next = context.buildCreateFilterCard_({});
+  assert.strictEqual(selected(next, 'direction'), 'from');
+  assert.strictEqual(selected(next, 'inbox'), 'skip');
+  assert.strictEqual(selected(next, 'applyExisting'), 'true');
+  assert.strictEqual(selected(next, 'neverSpam'), 'true');
+});
+
+mailboxTest('keeping Inbox leaves existing mail in place and limits Spam bypass to future mail', ({ submit, filters }) => {
+  let batch;
+  context.Gmail.Users.Messages = {
+    list() { return { messages: [{ id: 'existing' }] }; },
+    batchModify(body) { batch = body; }
+  };
+  submit({ inbox: 'keep', labelId: 'Label_1', applyExisting: 'true', neverSpam: 'true' });
+  assert.deepStrictEqual([...filters[0].action.removeLabelIds], ['SPAM']);
+  assert.deepStrictEqual([...batch.addLabelIds], ['Label_1']);
+  assert.strictEqual(batch.removeLabelIds, undefined);
+});
+
+mailboxTest('unavailable preference storage leaves creation usable and reports failed saves', () => {
+  context.PropertiesService = { getUserProperties() { throw Error('unavailable'); } };
+  assert.strictEqual(selected(context.buildCreateFilterCard_({}), 'neverSpam'), undefined);
+  assert.match(save({ direction: 'to', inbox: 'keep' }).setNotification.setText, /Could not save/);
+  delete context.PropertiesService;
+});
 
 mailboxTest('dashboard skips unused labels and reads fresh data on reload', ({ calls, filters, labels }) => {
   filters.push({ criteria: { subject: 'receipt' }, action: { addLabelIds: ['Label_1'] } });

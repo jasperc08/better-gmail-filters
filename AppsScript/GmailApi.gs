@@ -18,13 +18,13 @@ function listRawFilters_() {
   return response.filter || [];
 }
 
-function createAddressFilter_(direction, address, labelId, neverSpam) {
+function createAddressFilter_(direction, address, labelId, neverSpam, archives) {
   var criteria = {};
   criteria[direction === 'to' ? 'to' : 'from'] = address;
 
   return Gmail.Users.Settings.Filters.create({
     criteria: criteria,
-    action: buildAddressFilterAction_(labelId, true, neverSpam)
+    action: buildAddressFilterAction_(labelId, archives !== false, neverSpam)
   }, 'me');
 }
 
@@ -557,7 +557,7 @@ function createUserLabel_(name) {
   }
 }
 
-function backfillAddressFilter_(direction, address, labelId) {
+function backfillAddressFilter_(direction, address, labelId, archives) {
   var query = buildSearchQuery_(direction, address);
   var ids = [];
   var pageToken;
@@ -573,9 +573,9 @@ function backfillAddressFilter_(direction, address, labelId) {
   } while (pageToken && ids.length < MAX_BACKFILL_MESSAGES_);
 
   if (ids.length) {
-    Gmail.Users.Messages.batchModify({
-      ids: ids, addLabelIds: [labelId], removeLabelIds: [INBOX_LABEL_ID_]
-    }, 'me');
+    var changes = { ids: ids, addLabelIds: [labelId] };
+    if (archives !== false) changes.removeLabelIds = [INBOX_LABEL_ID_];
+    Gmail.Users.Messages.batchModify(changes, 'me');
   }
   return ids.length;
 }

@@ -4,6 +4,7 @@ All notable changes to Better Filters for Gmail will be documented here.
 
 ## 0.2.0 (in development)
 
+- Added Tools → Preferences with per-user defaults for direction, Inbox, existing mail and Spam. Each new rule can override all four choices.
 - Cache display labels per user for five minutes. Reload bypasses the cache, and saving still validates against Gmail.
 - Paginate dashboards above 15 groups and show the matching group page after filter creation.
 - Reuse the current user label list during filter creation and reject missing or system labels before saving.
