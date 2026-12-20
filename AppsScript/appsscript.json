@@ -27,7 +27,7 @@
   "addOns": {
     "common": {
       "name": "Better Filters for Gmail",
-      "logoUrl": "https://www.gstatic.com/images/icons/material/system/2x/filter_list_black_48dp.png",
+      "logoUrl": "https://jasperc08.github.io/better-gmail-filters/icon.png",
       "layoutProperties": {
         "primaryColor": "#1a73e8",
         "secondaryColor": "#e8f0fe"
