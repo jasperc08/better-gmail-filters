@@ -48,7 +48,7 @@ testCase('create form uses one prefilled editable address and no stale address p
   assert(!all.some(node => node.setFieldName === 'address'));
   const action = all.find(node => node.setFunctionName === 'createFilterFromForm');
   assert.strictEqual(action.setParameters.address, undefined);
-  assert(all.some(node => node.children?.some(item => item[0] === 'Apply label and Inbox choice to up to 100 existing matches')));
+  assert(all.some(node => node.children?.some(item => item[0] === 'Include up to 100 matches')));
 });
 
 testCase('message card deduplicates recipients across To and Cc', () => {

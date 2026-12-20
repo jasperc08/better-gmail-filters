@@ -15,13 +15,11 @@ function buildDashboardCard_(labelMap, requestedPage, focusGroup, forceRefresh) 
     }
   }
   var start = page * DASHBOARD_PAGE_SIZE_;
+  var summary = groups.length + (groups.length === 1 ? ' group' : ' groups');
+  summary += pages > 1 ? ' · Page ' + (page + 1) + ' of ' + pages
+    : ' · ' + filters.length + (filters.length === 1 ? ' match' : ' matches');
   var card = CardService.newCardBuilder()
-    .setHeader(CardService.newCardHeader()
-      .setTitle('Better Filters')
-      .setSubtitle(pages > 1 ? 'Page ' + (page + 1) + ' of ' + pages + ' · ' + groups.length + ' groups'
-        : groups.length + ' groups - ' + filters.length + ' address matches'));
-
-  card.addSection(buildDashboardActionsSection_(page));
+    .addSection(buildDashboardActionsSection_(page, summary));
 
   if (!filters.length) {
     card.addSection(CardService.newCardSection()
@@ -85,7 +83,7 @@ function addFilterOptions_(section, options) {
     .setType(CardService.SelectionInputType.CHECK_BOX)
     .setTitle('Existing mail')
     .setFieldName('applyExisting')
-    .addItem('Apply label and Inbox choice to up to ' + MAX_BACKFILL_MESSAGES_ + ' existing matches', 'true', options.applyExisting));
+    .addItem('Include up to ' + MAX_BACKFILL_MESSAGES_ + ' matches', 'true', options.applyExisting));
   section.addWidget(CardService.newSelectionInput()
     .setType(CardService.SelectionInputType.CHECK_BOX)
     .setTitle('Future mail')
@@ -197,12 +195,15 @@ function buildErrorCard_(title, message) {
   return card.build();
 }
 
-function buildDashboardActionsSection_(page) {
+function buildDashboardActionsSection_(page, summary) {
   return CardService.newCardSection()
-    .addWidget(CardService.newButtonSet()
-      .addButton(CardService.newTextButton()
+    .addWidget(CardService.newDecoratedText()
+      .setText(summary)
+      .setButton(CardService.newTextButton()
         .setText('Reload')
-        .setOnClickAction(CardService.newAction().setFunctionName('refreshDashboard').setParameters({ page: String(page) })))
+        .setOnClickAction(CardService.newAction().setFunctionName('refreshDashboard')
+          .setParameters({ page: String(page) }))))
+    .addWidget(CardService.newButtonSet()
       .addButton(CardService.newTextButton()
         .setText('New filter')
         .setTextButtonStyle(CardService.TextButtonStyle.FILLED)

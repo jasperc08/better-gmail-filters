@@ -2,6 +2,10 @@
 
 All notable changes to Better Filters for Gmail will be documented here.
 
+## Unreleased
+
+- Moved Reload beside the group count so New filter and Tools fit on one row. Shortened the existing mail option in both forms.
+
 ## [0.2.0]
 
 - Added Tools → Preferences with per-user defaults for direction, Inbox, existing mail and Spam. Each new rule can override all four choices.
