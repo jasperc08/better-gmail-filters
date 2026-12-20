@@ -259,6 +259,34 @@ mailboxTest('all 16 saved combinations round trip through the rendered form and 
   delete context.PropertiesService;
 });
 
+mailboxTest('nested rules show each label color and reuse missing details until Reload', ({ filters, labels }) => {
+  labels.push({ id: 'parent', name: 'List & News', type: 'user', color: { backgroundColor: '#92d7e7' } });
+  labels.push({ id: 'child', name: 'List & News/Work', type: 'user' });
+  filters.push(rule('child'));
+  const reads = [];
+  context.Gmail.Users.Labels.get = (user, id) => {
+    reads.push(id);
+    return { color: { backgroundColor: reads.length === 1 ? '#484848' : '#008877' } };
+  };
+  function chip(card) {
+    return nodes(card).find(n => String(n.setText).includes('List &amp; News')).setText;
+  }
+  const first = chip(context.buildDashboardCard_());
+  assert.match(first, /#92d7e7.*List &amp; News.*#484848.*Work/);
+  assert.match(chip(context.expandDashboardGroup({ parameters: { expandedGroup: 'child::inbox::normal-spam' } })), /#484848/);
+  assert.deepStrictEqual(reads, ['child']);
+  assert.match(chip(context.refreshDashboard()), /#008877/);
+  assert.deepStrictEqual(reads, ['child', 'child']);
+});
+
+mailboxTest('failed color lookup still displays the rule and preserves reload pagination', ({ filters }) => {
+  filters.push(rule('Label_1'));
+  context.Gmail.Users.Labels.get = () => { throw Error('unavailable'); };
+  const card = nodes(context.buildDashboardCard_());
+  assert(card.some(n => String(n.setText).includes('Clients &amp; Co')));
+  assert.strictEqual(card.find(n => n.setFunctionName === 'refreshDashboard').setParameters.page, '0');
+});
+
 mailboxTest('dashboard skips unused labels and reads fresh data on reload', ({ calls, filters, labels }) => {
   filters.push({ criteria: { subject: 'receipt' }, action: { addLabelIds: ['Label_1'] } });
   context.buildDashboardCard_();

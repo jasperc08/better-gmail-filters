@@ -199,12 +199,14 @@ function importFiltersFromForm(e) {
 function expandDashboardGroup(e) {
   var params = getActionParams_(e);
   var filters = listRawFilters_();
-  var group = findDashboardGroup_(params.expandedGroup, filters);
+  var display = {};
+  var group = findDashboardGroup_(params.expandedGroup, filters, display);
 
   if (!group) {
     return buildErrorResponse_('That label group could not be found. Reload filters and try again.');
   }
 
+  prepareLabelColors_([group], display.labels);
   return CardService.newActionResponseBuilder()
     .setNavigation(CardService.newNavigation().pushCard(buildExpandedGroupCard_(group, filters)))
     .build();
@@ -232,8 +234,8 @@ function createMergedDashboardFilter(e) {
   }
 }
 
-function findDashboardGroup_(key, filters) {
-  return groupAddressFilters_(listAddressFilters_(filters)).filter(function(group) {
+function findDashboardGroup_(key, filters, display) {
+  return groupAddressFilters_(listAddressFilters_(filters, null, false, display)).filter(function(group) {
     return group.key === key;
   })[0];
 }

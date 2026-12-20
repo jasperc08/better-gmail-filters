@@ -1,4 +1,4 @@
-function listAddressFilters_(filters, labelMap, forceRefresh) {
+function listAddressFilters_(filters, labelMap, forceRefresh, display) {
   var summaries = [];
   (filters || listRawFilters_()).forEach(function(filter) {
     var matches = dashboardMatches_(filter);
@@ -10,6 +10,7 @@ function listAddressFilters_(filters, labelMap, forceRefresh) {
       summaries.push(row);
     });
   });
+  if (display) display.labels = labelMap;
   return summaries;
 }
 
@@ -521,6 +522,51 @@ function readLabels_(allowCached) {
     // Large label lists can exceed the cache limit.
   }
   return labels;
+}
+
+// Gmail may omit color from labels.list. Resolve only the labels on this card.
+function prepareLabelColors_(groups, labels, forceRefresh) {
+  if (!labels || !groups.length) return;
+  var byName = Object.create(null);
+  Object.keys(labels).forEach(function(id) {
+    var label = labels[id];
+    if (label.type === 'user') byName[label.name] = label;
+  });
+  var resolved = Object.create(null);
+  function colorFor(label) {
+    if (label.color && label.color.backgroundColor) return label.color;
+    if (label.id in resolved) return resolved[label.id];
+    var key = 'label-color-v1:' + label.id;
+    try {
+      var cache = CacheService.getUserCache();
+      var cached = !forceRefresh && cache.get(key);
+      if (cached) return resolved[label.id] = JSON.parse(cached);
+    } catch (err) {
+      // Cache availability must not block rendering.
+    }
+    var color;
+    try {
+      color = Gmail.Users.Labels.get('me', label.id, { fields: 'color' }).color || {};
+    } catch (err) {
+      return resolved[label.id] = {};
+    }
+    try {
+      if (cache) cache.put(key, JSON.stringify(color), LABEL_CACHE_SECONDS_);
+    } catch (err) {
+      // Keep the fresh color for this render.
+    }
+    return resolved[label.id] = color;
+  }
+  groups.forEach(function(group) {
+    var label = labels[group.labelId];
+    if (!label || label.type !== 'user') return;
+    var split = label.name.lastIndexOf('/');
+    var parent = split > 0 && byName[label.name.slice(0, split)];
+    group.labelParts = parent ? [
+      { name: parent.name, color: colorFor(parent) },
+      { name: label.name.slice(split + 1), color: colorFor(label) }
+    ] : [{ name: label.name, color: colorFor(label) }];
+  });
 }
 
 function invalidateLabels_() {

@@ -1,5 +1,6 @@
 function buildDashboardCard_(labelMap, requestedPage, focusGroup, forceRefresh) {
-  var filters = listAddressFilters_(null, labelMap, forceRefresh);
+  var display = {};
+  var filters = listAddressFilters_(null, labelMap, forceRefresh, display);
   var groups = groupAddressFilters_(filters);
   var pages = Math.ceil(groups.length / DASHBOARD_PAGE_SIZE_);
   var page = Math.max(0, Math.min(Math.floor(Number(requestedPage) || 0), pages - 1));
@@ -27,7 +28,9 @@ function buildDashboardCard_(labelMap, requestedPage, focusGroup, forceRefresh) 
     return card.build();
   }
 
-  groups.slice(start, start + DASHBOARD_PAGE_SIZE_).forEach(function(group) {
+  var visible = groups.slice(start, start + DASHBOARD_PAGE_SIZE_);
+  prepareLabelColors_(visible, display.labels, forceRefresh);
+  visible.forEach(function(group) {
     card.addSection(buildDashboardGroupSection_(group));
   });
 
@@ -201,6 +204,8 @@ function buildDashboardActionsSection_(page, summary) {
       .setText(summary)
       .setButton(CardService.newTextButton()
         .setText('Reload')
+        .setTextButtonStyle(CardService.TextButtonStyle.FILLED)
+        .setBackgroundColor('#526579')
         .setOnClickAction(CardService.newAction().setFunctionName('refreshDashboard')
           .setParameters({ page: String(page) }))))
     .addWidget(CardService.newButtonSet()
@@ -399,11 +404,12 @@ function addRecipientSection_(card, title, addresses) {
 
 
 function buildLabelChipHtml_(group) {
-  var color = group.labelColor || {};
-  var background = color.backgroundColor || '#f1f3f4';
-
-  return '<font color="' + escapeHtml_(background) + '">&#9679;</font> ' +
-    '<b><font color="#202124">' + escapeHtml_(group.label) + '</font></b>';
+  var parts = group.labelParts || [{ name: group.label, color: group.labelColor }];
+  return parts.map(function(part) {
+    var background = part.color && part.color.backgroundColor || '#494a4b';
+    return '<font color="' + escapeHtml_(background) + '">&#9679;</font> ' +
+      '<b>' + escapeHtml_(part.name) + '</b>';
+  }).join('<br>');
 }
 
 function buildGroupSummary_(group) {
